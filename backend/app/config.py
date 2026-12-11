@@ -11,7 +11,10 @@ class Settings(BaseSettings):
     database_path: str = "./data/ai_video_agent.db"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.6-flash"
-    pexels_api_key: str = ""
+    comfyui_base_url: str = "http://127.0.0.1:8188"
+    comfyui_workflow_path: str = "./workflows/comfyui_sdxl_api.json"
+    media_output_dir: str = "./data/generated"
+    comfyui_timeout_seconds: int = 240
 
     model_config = SettingsConfigDict(
         env_file="../.env",
@@ -23,6 +26,7 @@ class Settings(BaseSettings):
         Path(self.database_path).expanduser().resolve().parent.mkdir(
             parents=True, exist_ok=True
         )
+        Path(self.media_output_dir).expanduser().mkdir(parents=True, exist_ok=True)
 
 
 @lru_cache
