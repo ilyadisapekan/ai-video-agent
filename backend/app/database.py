@@ -36,6 +36,7 @@ class JobRepository:
                     error TEXT,
                     plan_json TEXT,
                     assets_json TEXT,
+                    render_json TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -44,20 +45,22 @@ class JobRepository:
             columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(video_jobs)")
             }
-            if "plan_json" not in columns:
-                connection.execute("ALTER TABLE video_jobs ADD COLUMN plan_json TEXT")
-            if "assets_json" not in columns:
-                connection.execute("ALTER TABLE video_jobs ADD COLUMN assets_json TEXT")
+            for column in ("plan_json", "assets_json", "render_json"):
+                if column not in columns:
+                    connection.execute(f"ALTER TABLE video_jobs ADD COLUMN {column} TEXT")
 
     @staticmethod
     def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
         if row is None:
             return None
         record = dict(row)
-        raw_plan = record.pop("plan_json", None)
-        record["plan"] = json.loads(raw_plan) if raw_plan else None
-        raw_assets = record.pop("assets_json", None)
-        record["assets"] = json.loads(raw_assets) if raw_assets else None
+        for column, field in (
+            ("plan_json", "plan"),
+            ("assets_json", "assets"),
+            ("render_json", "render"),
+        ):
+            raw = record.pop(column, None)
+            record[field] = json.loads(raw) if raw else None
         return record
 
     def create(self, job: dict[str, Any]) -> dict[str, Any]:
@@ -121,3 +124,29 @@ class JobRepository:
                 (json.dumps(assets, ensure_ascii=False), "assets_ready", 25, now, str(job_id)),
             )
         return self.get(job_id)
+
+    def save_render(
+        self, job_id: UUID, render: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE video_jobs
+                SET render_json = ?, status = ?, progress = ?, error = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (json.dumps(render, ensure_ascii=False), "completed", 100, now, str(job_id)),
+            )
+        return self.get(job_id)
+
+    def mark_render_failed(self, job_id: UUID, message: str) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE video_jobs SET status = ?, error = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                ("render_failed", message[:1000], now, str(job_id)),
+            )
