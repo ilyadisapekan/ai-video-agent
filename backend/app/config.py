@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     database_path: str = "./data/ai_video_agent.db"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.6-flash"
+    pexels_api_key: str = ""
 
     model_config = SettingsConfigDict(
         env_file="../.env",
