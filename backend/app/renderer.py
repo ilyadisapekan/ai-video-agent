@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+import asyncio
+import subprocess
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import edge_tts
+
+from app.config import Settings
+
+
+class FFmpegRenderer:
+    """Turns generated scene stills into a subtitled MP4 with motion and TTS narration."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.output_dir = Path(settings.media_output_dir).expanduser()
+        self.ffmpeg_bin = settings.ffmpeg_binary
+        self.voice = settings.tts_voice
+        self.width, self.height = self.dimensions_for(settings.default_render_aspect_ratio)
+        self.fps = 25
+
+    @staticmethod
+    def dimensions_for(aspect_ratio: str) -> tuple[int, int]:
+        if aspect_ratio == "9:16":
+            return 1080, 1920
+        if aspect_ratio == "1:1":
+            return 1080, 1080
+        return 1920, 1080
+
+    @staticmethod
+    def _timestamp(seconds: float) -> str:
+        milliseconds = round(seconds * 1000)
+        hours, remainder = divmod(milliseconds, 3_600_000)
+        minutes, remainder = divmod(remainder, 60_000)
+        whole_seconds, millis = divmod(remainder, 1000)
+        return f"{hours:02}:{minutes:02}:{whole_seconds:02},{millis:03}"
+
+    @classmethod
+    def build_srt(cls, scenes: list[dict[str, Any]], durations: list[float]) -> str:
+        entries: list[str] = []
+        cursor = 0.0
+        for index, (scene, duration) in enumerate(zip(scenes, durations, strict=True), start=1):
+            caption = str(scene.get("narration") or scene.get("on_screen_text") or "").strip()
+            if caption:
+                entries.extend(
+                    [
+                        str(index),
+                        f"{cls._timestamp(cursor)} --> {cls._timestamp(cursor + duration)}",
+                        caption.replace("-->", "—>"),
+                        "",
+                    ]
+                )
+            cursor += duration
+        return "\n".join(entries)
+
+    @staticmethod
+    def _run(command: list[str]) -> None:
+        try:
+            subprocess.run(command, check=True, capture_output=True, text=True)
+        except FileNotFoundError as exc:
+            raise RuntimeError(
+                "FFmpeg tidak ditemukan. Instal FFmpeg dan pastikan executable tersedia di PATH."
+            ) from exc
+        except subprocess.CalledProcessError as exc:
+            detail = (exc.stderr or exc.stdout or "FFmpeg gagal tanpa detail.")[-2500:]
+            raise RuntimeError(f"Proses FFmpeg gagal: {detail}") from exc
+
+    async def _create_narration(
+        self, scenes: list[dict[str, Any]], job_dir: Path
+    ) -> Path | None:
+        audio_files: list[Path] = []
+        for index, scene in enumerate(scenes, start=1):
+            narration = str(scene.get("narration") or "").strip()
+            if not narration:
+                continue
+            audio_path = job_dir / f"narration_{index:03d}.mp3"
+            try:
+                communicate = edge_tts.Communicate(narration, self.voice)
+                await communicate.save(str(audio_path))
+            except Exception as exc:
+                raise RuntimeError(
+                    "Gagal membuat narasi TTS. Periksa koneksi internet atau ubah TTS_VOICE."
+                ) from exc
+            audio_files.append(audio_path)
+
+        if not audio_files:
+            return None
+
+        concat_file = job_dir / "narration_concat.txt"
+        concat_file.write_text(
+            "".join(f"file '{path.name}'\n" for path in audio_files),
+            encoding="utf-8",
+        )
+        combined_audio = job_dir / "narration.mp3"
+        self._run(
+            [
+                self.ffmpeg_bin,
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(concat_file),
+                "-c:a",
+                "libmp3lame",
+                str(combined_audio),
+            ]
+        )
+        return combined_audio
+
+    async def render(
+        self,
+        job_id: UUID,
+        job: dict[str, Any],
+    ) -> dict[str, Any]:
+        plan = job.get("plan") or {}
+        scenes = plan.get("scenes") or []
+        assets = job.get("assets") or []
+        if not scenes or not assets:
+            raise RuntimeError("Storyboard dan gambar AI harus tersedia sebelum rendering.")
+
+        asset_by_scene = {int(asset["scene_number"]): asset for asset in assets}
+        ordered_scenes = sorted(scenes, key=lambda item: int(item["scene_number"]))
+        missing = [
+            int(scene["scene_number"])
+            for scene in ordered_scenes
+            if int(scene["scene_number"]) not in asset_by_scene
+        ]
+        if missing:
+            raise RuntimeError(f"Gambar untuk adegan berikut belum tersedia: {missing}")
+
+        job_dir = self.output_dir / str(job_id)
+        job_dir.mkdir(parents=True, exist_ok=True)
+        width, height = self.dimensions_for(str(job.get("aspect_ratio", "16:9")))
+        target = max(1, int(job.get("target_duration_seconds") or 45))
+        raw_durations = [
+            max(1, int(scene.get("duration_seconds", 1))) for scene in ordered_scenes
+        ]
+        total_raw = sum(raw_durations)
+        durations = [target * value / total_raw for value in raw_durations]
+        # Keep frame boundaries exact and avoid floating point drift at the final scene.
+        durations[-1] = target - sum(durations[:-1])
+
+        image_paths: list[Path] = []
+        for scene in ordered_scenes:
+            scene_number = int(scene["scene_number"])
+            asset = asset_by_scene[scene_number]
+            filename = Path(str(asset.get("image_url", ""))).name
+            if not filename or filename in {".", ".."}:
+                raise RuntimeError(f"Lokasi gambar adegan {scene_number} tidak valid.")
+            image_path = (job_dir / filename).resolve()
+            if image_path.parent != job_dir.resolve() or not image_path.is_file():
+                raise RuntimeError(f"File gambar adegan {scene_number} tidak ditemukan di server.")
+            image_paths.append(image_path)
+
+        subtitle_path = job_dir / "subtitles.srt"
+        subtitle_path.write_text(
+            self.build_srt(ordered_scenes, durations),
+            encoding="utf-8",
+        )
+        audio_path = await self._create_narration(ordered_scenes, job_dir)
+
+        command = [self.ffmpeg_bin, "-y"]
+        for image_path, duration in zip(image_paths, durations, strict=True):
+            command.extend(["-loop", "1", "-t", f"{duration:.3f}", "-i", str(image_path)])
+
+        filters: list[str] = []
+        labels: list[str] = []
+        for index, duration in enumerate(durations):
+            frames = max(1, round(duration * self.fps))
+            fade_out_start = max(0.0, duration - 0.35)
+            filters.append(
+                f"[{index}:v]scale={width * 2}:{height * 2}:"
+                f"force_original_aspect_ratio=increase,"
+                f"crop={width * 2}:{height * 2},"
+                f"zoompan=z='min(zoom+0.0007,1.12)':d={frames}:"
+                f"s={width}x{height}:fps={self.fps},"
+                f"trim=duration={duration:.3f},setpts=PTS-STARTPTS,"
+                f"fade=t=in:st=0:d=0.35,"
+                f"fade=t=out:st={fade_out_start:.3f}:d=0.35[v{index}]"
+            )
+            labels.append(f"[v{index}]")
+
+        concat_inputs = "".join(labels)
+        filters.append(
+            f"{concat_inputs}concat=n={len(labels)}:v=1:a=0,"
+            f"subtitles=filename='{subtitle_path.as_posix()}':"
+            "force_style='FontName=DejaVu Sans,FontSize=24,Outline=2,"
+            "Shadow=1,Alignment=2,MarginV=55'[vout]"
+        )
+        command.extend(
+            [
+                "-filter_complex",
+                ";".join(filters),
+                "-map",
+                "[vout]",
+                "-an",
+                "-r",
+                str(self.fps),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "22",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(job_dir / "silent.mp4"),
+            ]
+        )
+        await asyncio.to_thread(self._run, command)
+
+        silent_video = job_dir / "silent.mp4"
+        final_video = job_dir / "final.mp4"
+        if audio_path:
+            await asyncio.to_thread(
+                self._run,
+                [
+                    self.ffmpeg_bin,
+                    "-y",
+                    "-i",
+                    str(silent_video),
+                    "-i",
+                    str(audio_path),
+                    "-map",
+                    "0:v:0",
+                    "-map",
+                    "1:a:0",
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "160k",
+                    "-af",
+                    "apad",
+                    "-t",
+                    str(target),
+                    "-movflags",
+                    "+faststart",
+                    str(final_video),
+                ],
+            )
+        else:
+            await asyncio.to_thread(
+                self._run,
+                [
+                    self.ffmpeg_bin,
+                    "-y",
+                    "-i",
+                    str(silent_video),
+                    "-c",
+                    "copy",
+                    "-movflags",
+                    "+faststart",
+                    str(final_video),
+                ],
+            )
+
+        return {
+            "provider": "ffmpeg",
+            "video_url": f"/media/{job_id}/final.mp4",
+            "subtitle_url": f"/media/{job_id}/subtitles.srt",
+            "narration_enabled": audio_path is not None,
+            "duration_seconds": target,
+            "width": width,
+            "height": height,
+            "fps": self.fps,
+        }
