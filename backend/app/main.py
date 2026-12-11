@@ -3,7 +3,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, status
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
@@ -91,6 +91,73 @@ def get_job(job_id: UUID) -> dict:
     if job is None:
         raise HTTPException(status_code=404, detail="Video job not found")
     return job
+
+
+
+async def _run_short_pipeline(job_id: UUID) -> None:
+    repo = get_repository()
+    try:
+        job = repo.get(job_id)
+        if job is None:
+            return
+
+        if not job.get("plan"):
+            repo.set_pipeline_stage(job_id, "planning", 5)
+            plan = await GeminiPlanner(settings).create_plan(job)
+            job = repo.save_plan(job_id, plan)
+            if job is None:
+                raise RuntimeError("Job tidak ditemukan setelah pembuatan storyboard.")
+
+        if not job.get("assets"):
+            repo.set_pipeline_stage(job_id, "generating_assets", 20)
+            assets = await ComfyUIImageProvider(settings).create_scene_assets(
+                job_id, job["plan"], job["aspect_ratio"]
+            )
+            if not assets:
+                raise RuntimeError("ComfyUI tidak menghasilkan gambar untuk adegan mana pun.")
+            job = repo.save_assets(job_id, assets)
+            if job is None:
+                raise RuntimeError("Job tidak ditemukan setelah pembuatan visual.")
+
+        if not job.get("render") or not job["render"].get("video_url"):
+            repo.set_pipeline_stage(job_id, "rendering", 45)
+            render_result = await FFmpegRenderer(settings).render(job_id, job)
+            repo.save_render(job_id, render_result)
+    except Exception as exc:
+        repo.mark_pipeline_failed(job_id, str(exc) or exc.__class__.__name__)
+
+
+@app.post(
+    settings.api_prefix + "/jobs/{job_id}/run",
+    response_model=JobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["production"],
+)
+def run_short_pipeline(job_id: UUID, background_tasks: BackgroundTasks) -> dict:
+    repo = get_repository()
+    job = repo.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Video job not found")
+    if job.get("video_format") != "short":
+        raise HTTPException(
+            status_code=422,
+            detail="Pipeline otomatis saat ini hanya mendukung video pendek (Shorts/Reels/TikTok).",
+        )
+    if int(job.get("target_duration_seconds") or 0) > 180:
+        raise HTTPException(
+            status_code=422,
+            detail="Durasi pipeline video pendek dibatasi maksimal 180 detik.",
+        )
+    if job.get("render") and job["render"].get("video_url"):
+        return job
+    if not repo.start_pipeline(job_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Job sedang diproses atau statusnya belum dapat dijalankan ulang.",
+        )
+    queued_job = repo.get(job_id)
+    background_tasks.add_task(_run_short_pipeline, job_id)
+    return queued_job
 
 
 @app.post(
