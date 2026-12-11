@@ -111,8 +111,8 @@ class JobRepository:
                 UPDATE video_jobs
                 SET status = ?, progress = ?, error = NULL, updated_at = ?
                 WHERE id = ? AND status IN (
-                    'queued', 'planning_failed', 'assets_failed',
-                    'render_failed', 'pipeline_failed'
+                    'queued', 'planned', 'assets_ready', 'planning_failed',
+                    'assets_failed', 'render_failed', 'pipeline_failed'
                 )
                 """,
                 ("pipeline_queued", 1, now, str(job_id)),
