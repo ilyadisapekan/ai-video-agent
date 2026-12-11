@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -54,7 +54,7 @@ class JobRepository:
         return record
 
     def create(self, job: dict[str, Any]) -> dict[str, Any]:
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         record = {**job, "created_at": now, "updated_at": now}
         columns = ", ".join(record.keys())
         placeholders = ", ".join("?" for _ in record)
