@@ -231,3 +231,9 @@ __marimo__/
 media/
 renders/
 .DS_Store
+
+# Generated AI video assets and render artifacts
+data/
+backend/data/
+*.mp4
+*.mp3
