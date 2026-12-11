@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,11 +32,26 @@ class JobRepository:
                     status TEXT NOT NULL,
                     progress INTEGER NOT NULL DEFAULT 0,
                     error TEXT,
+                    plan_json TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
                 """
             )
+            columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(video_jobs)")
+            }
+            if "plan_json" not in columns:
+                connection.execute("ALTER TABLE video_jobs ADD COLUMN plan_json TEXT")
+
+    @staticmethod
+    def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
+        if row is None:
+            return None
+        record = dict(row)
+        raw_plan = record.pop("plan_json", None)
+        record["plan"] = json.loads(raw_plan) if raw_plan else None
+        return record
 
     def create(self, job: dict[str, Any]) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
@@ -54,11 +70,32 @@ class JobRepository:
             row = connection.execute(
                 "SELECT * FROM video_jobs WHERE id = ?", (str(job_id),)
             ).fetchone()
-        return dict(row) if row else None
+        return self._decode(row)
 
     def list(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._connect() as connection:
             rows = connection.execute(
                 "SELECT * FROM video_jobs ORDER BY created_at DESC LIMIT ?", (limit,)
             ).fetchall()
-        return [dict(row) for row in rows]
+        return [self._decode(row) for row in rows]
+
+    def save_plan(self, job_id: UUID, plan: dict[str, Any]) -> dict[str, Any] | None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE video_jobs
+                SET plan_json = ?, status = ?, progress = ?, error = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (json.dumps(plan, ensure_ascii=False), "planned", 10, now, str(job_id)),
+            )
+        return self.get(job_id)
+
+    def mark_plan_failed(self, job_id: UUID, message: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                "UPDATE video_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?",
+                ("planning_failed", message[:1000], now, str(job_id)),
+            )
