@@ -123,7 +123,7 @@ async def _run_short_pipeline(job_id: UUID) -> None:
             repo.set_pipeline_stage(job_id, "rendering", 45)
             render_result = await FFmpegRenderer(settings).render(job_id, job)
             repo.save_render(job_id, render_result)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - persist any unexpected pipeline failure on the job.
         repo.mark_pipeline_failed(job_id, str(exc) or exc.__class__.__name__)
 
 
