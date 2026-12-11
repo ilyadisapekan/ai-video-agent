@@ -33,5 +33,6 @@ class JobResponse(BaseModel):
     error: str | None = None
     plan: dict | None = None
     assets: list[dict] | None = None
+    render: dict | None = None
     created_at: datetime
     updated_at: datetime
