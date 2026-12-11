@@ -4,7 +4,7 @@ An automated production system for short-form social videos, long-form YouTube v
 
 ## Project status
 
-**Phase 1 — backend foundation**
+**Phase 2 — AI planning foundation**
 
 - FastAPI application and interactive API docs.
 - SQLite-backed video job records and persisted production plans.
@@ -53,5 +53,6 @@ Create a job with `POST /api/v1/jobs`, then generate its storyboard with `POST /
 - `POST /api/v1/jobs`
 - `GET /api/v1/jobs`
 - `GET /api/v1/jobs/{job_id}`
+- `POST /api/v1/jobs/{job_id}/plan`
 
 Never commit real API keys, access tokens, or local database files.
