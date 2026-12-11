@@ -4,24 +4,27 @@ An automated production system for short-form social videos, long-form YouTube v
 
 ## Project status
 
-**Phase 5 — MP4 rendering, motion effects, subtitles, and narration**
+**Phase 6 — Automated short-form production pipeline**
 
 - FastAPI application, SQLite-backed jobs, and Gemini storyboard planner.
 - ComfyUI API adapter for original AI-generated scene images; no stock-photo source in the production flow.
 - FFmpeg renderer creates MP4 videos with animated pan/zoom, scene fades, and burned-in subtitles.
 - Edge TTS creates Indonesian neural narration from each storyboard scene.
 - Render metadata and downloadable media URLs are persisted with the video job.
+- One-click short-form pipeline: storyboard → AI scene images → narration/subtitles → MP4.
+- Background task execution with persisted stage and progress status; short-form only, vertical 9:16 by default.
 - API tests and continuous integration.
 
 This phase creates a rendered MP4 from completed storyboard images. A reachable ComfyUI instance with a compatible checkpoint is still required for image generation. FFmpeg with libass subtitle support must be installed on the backend host. TTS uses the Edge neural voice service and therefore needs internet access; voice availability and service limits are outside this project's control.
 
 ## Production flow
 
-1. Create a job: `POST /api/v1/jobs`.
-2. Generate its storyboard: `POST /api/v1/jobs/{job_id}/plan`.
-3. Generate original AI images for each scene: `POST /api/v1/jobs/{job_id}/assets`.
-4. Render the MP4, narration, and subtitles: `POST /api/v1/jobs/{job_id}/render`.
-5. Retrieve the completed job: `GET /api/v1/jobs/{job_id}`. The response contains `render.video_url` and `render.subtitle_url`.
+1. Create a short-form job (`video_format: "short"`, `aspect_ratio: "9:16"`) with `POST /api/v1/jobs`.
+2. Start the complete pipeline with `POST /api/v1/jobs/{job_id}/run` (returns HTTP 202).
+3. Poll `GET /api/v1/jobs/{job_id}` for `status` and `progress` until `completed` or `pipeline_failed`.
+4. On success, use `render.video_url` and `render.subtitle_url` from the job response.
+
+The automatic pipeline currently accepts short-form jobs up to 180 seconds. The earlier individual `/plan`, `/assets`, and `/render` endpoints remain available.
 
 Rendering normalizes storyboard scene durations to the requested job duration. It applies a subtle Ken Burns zoom, fades each scene in and out, and burns narration captions into the video. TTS voice is configurable with `TTS_VOICE` (default `id-ID-GadisNeural`). If no scene has narration text, the renderer creates a silent video with captions from any available on-screen text.
 
@@ -62,6 +65,7 @@ API documentation: http://127.0.0.1:8000/docs
 - `POST /api/v1/jobs/{job_id}/plan`
 - `POST /api/v1/jobs/{job_id}/assets`
 - `POST /api/v1/jobs/{job_id}/render`
+- `POST /api/v1/jobs/{job_id}/run` (automatic short-form pipeline)
 - `GET /media/{job_id}/{filename}`
 
 Never commit API keys, access tokens, generated media, or local database files.
