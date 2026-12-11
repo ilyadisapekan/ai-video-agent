@@ -31,5 +31,6 @@ class JobResponse(BaseModel):
     status: str
     progress: int
     error: str | None = None
+    plan: dict | None = None
     created_at: datetime
     updated_at: datetime
