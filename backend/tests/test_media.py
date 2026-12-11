@@ -1,25 +1,58 @@
-from app.media import PexelsImageProvider
+import json
+
+from app.config import Settings
+from app.media import ComfyUIImageProvider
 
 
-def test_pexels_photo_is_mapped_with_attribution() -> None:
-    asset = PexelsImageProvider._asset_from_photo(
-        2,
-        {
-            "id": 123,
-            "photographer": "A Photographer",
-            "url": "https://www.pexels.com/photo/example-123/",
-            "width": 1080,
-            "height": 1920,
-            "alt": "Tropical coastline",
-            "src": {
-                "large": "https://images.pexels.com/photos/example-large.jpeg",
-                "large2x": "https://images.pexels.com/photos/example-large2x.jpeg",
-            },
-        },
+def test_dimensions_follow_video_aspect_ratio(tmp_path) -> None:
+    provider = ComfyUIImageProvider(
+        Settings(comfyui_workflow_path=str(tmp_path / "workflow.json"))
     )
 
-    assert asset["scene_number"] == 2
-    assert asset["provider"] == "pexels"
-    assert asset["photographer"] == "A Photographer"
-    assert asset["image_url"].endswith("example-large2x.jpeg")
-    assert asset["license_url"] == "https://www.pexels.com/license/"
+    assert provider.dimensions_for("9:16") == (768, 1344)
+    assert provider.dimensions_for("16:9") == (1344, 768)
+    assert provider.dimensions_for("1:1") == (1024, 1024)
+
+
+def test_workflow_replaces_prompt_and_dimensions(tmp_path) -> None:
+    workflow_path = tmp_path / "workflow.json"
+    workflow_path.write_text(
+        json.dumps(
+            {
+                "1": {"inputs": {"text": "{{PROMPT}}"}},
+                "2": {
+                    "inputs": {
+                        "width": "{{WIDTH}}",
+                        "height": "{{HEIGHT}}",
+                        "seed": "{{SEED}}",
+                        "negative": "{{NEGATIVE_PROMPT}}",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    provider = ComfyUIImageProvider(
+        Settings(comfyui_workflow_path=str(workflow_path))
+    )
+
+    workflow = provider.build_workflow("A cinematic ocean scene", "9:16", 42)
+
+    assert workflow["1"]["inputs"]["text"] == "A cinematic ocean scene"
+    assert workflow["2"]["inputs"]["width"] == 768
+    assert workflow["2"]["inputs"]["height"] == 1344
+    assert workflow["2"]["inputs"]["seed"] == 42
+    assert "watermark" in workflow["2"]["inputs"]["negative"]
+
+
+def test_missing_workflow_has_actionable_error(tmp_path) -> None:
+    provider = ComfyUIImageProvider(
+        Settings(comfyui_workflow_path=str(tmp_path / "missing.json"))
+    )
+
+    try:
+        provider.build_workflow("test", "16:9", 1)
+    except RuntimeError as exc:
+        assert "Workflow ComfyUI" in str(exc)
+    else:
+        raise AssertionError("Expected missing workflow to fail clearly")
