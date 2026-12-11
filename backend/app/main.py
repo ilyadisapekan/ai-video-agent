@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.database import JobRepository
 from app.media import ComfyUIImageProvider
 from app.planner import GeminiPlanner
+from app.renderer import FFmpegRenderer
 from app.schemas import JobCreate, JobResponse
 
 
@@ -27,8 +28,8 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.3.0",
-    description="API for AI-assisted video planning and original AI visual production.",
+    version="0.4.0",
+    description="AI video planning, original visual generation, narration, subtitles, and rendering.",
     lifespan=lifespan,
 )
 app.mount(
@@ -164,3 +165,32 @@ async def create_job_assets(job_id: UUID) -> dict:
         ) from exc
     except (httpx.TimeoutException, httpx.RequestError) as exc:
         raise HTTPException(status_code=502, detail="Tidak dapat terhubung ke ComfyUI.") from exc
+
+
+@app.post(
+    settings.api_prefix + "/jobs/{job_id}/render",
+    response_model=JobResponse,
+    tags=["production"],
+)
+async def render_job(job_id: UUID) -> dict:
+    repo = get_repository()
+    job = repo.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Video job not found")
+    if not job.get("plan") or not job.get("assets"):
+        raise HTTPException(
+            status_code=409,
+            detail="Generate the storyboard and AI scene images before rendering.",
+        )
+    if job.get("render") and job["render"].get("video_url"):
+        return job
+
+    try:
+        render_result = await FFmpegRenderer(settings).render(job_id, job)
+        saved_job = repo.save_render(job_id, render_result)
+        if saved_job is None:
+            raise HTTPException(status_code=404, detail="Video job not found")
+        return saved_job
+    except RuntimeError as exc:
+        repo.mark_render_failed(job_id, str(exc))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
