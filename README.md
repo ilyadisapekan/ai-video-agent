@@ -4,27 +4,26 @@ An automated production system for short-form social videos, long-form YouTube v
 
 ## Project status
 
-**Phase 4 — Original AI visual generation integration**
+**Phase 5 — MP4 rendering, motion effects, subtitles, and narration**
 
-- FastAPI application and interactive API docs.
-- SQLite-backed video jobs and persisted storyboards.
-- Gemini storyboard planner.
-- ComfyUI API adapter for generating original images scene by scene.
-- Configurable ComfyUI workflow template with prompt, aspect-ratio dimensions, and deterministic scene seed placeholders.
-- Generated images are stored locally and served from the API's `/media` path.
-- No stock-photo provider is used in the production flow.
+- FastAPI application, SQLite-backed jobs, and Gemini storyboard planner.
+- ComfyUI API adapter for original AI-generated scene images; no stock-photo source in the production flow.
+- FFmpeg renderer creates MP4 videos with animated pan/zoom, scene fades, and burned-in subtitles.
+- Edge TTS creates Indonesian neural narration from each storyboard scene.
+- Render metadata and downloadable media URLs are persisted with the video job.
 - API tests and continuous integration.
 
-This phase generates **still images**, not finished motion video. FFmpeg rendering, motion effects, narration, subtitles, background workers, and the web dashboard remain subsequent phases. A reachable ComfyUI instance and a compatible checkpoint are required for real image generation.
+This phase creates a rendered MP4 from completed storyboard images. A reachable ComfyUI instance with a compatible checkpoint is still required for image generation. FFmpeg with libass subtitle support must be installed on the backend host. TTS uses the Edge neural voice service and therefore needs internet access; voice availability and service limits are outside this project's control.
 
-## Architecture
+## Production flow
 
-1. Create a video job: `POST /api/v1/jobs`.
-2. Generate a storyboard: `POST /api/v1/jobs/{job_id}/plan`.
-3. Generate one original image for each scene: `POST /api/v1/jobs/{job_id}/assets`.
-4. Retrieve the generated images through the `image_url` values in the job response.
+1. Create a job: `POST /api/v1/jobs`.
+2. Generate its storyboard: `POST /api/v1/jobs/{job_id}/plan`.
+3. Generate original AI images for each scene: `POST /api/v1/jobs/{job_id}/assets`.
+4. Render the MP4, narration, and subtitles: `POST /api/v1/jobs/{job_id}/render`.
+5. Retrieve the completed job: `GET /api/v1/jobs/{job_id}`. The response contains `render.video_url` and `render.subtitle_url`.
 
-ComfyUI is the image-generation engine. The included workflow uses standard SDXL nodes and expects the checkpoint `sd_xl_base_1.0.safetensors` to be installed in ComfyUI. Edit `backend/workflows/comfyui_sdxl_api.json` to use another installed checkpoint or workflow.
+Rendering normalizes storyboard scene durations to the requested job duration. It applies a subtle Ken Burns zoom, fades each scene in and out, and burns narration captions into the video. TTS voice is configurable with `TTS_VOICE` (default `id-ID-GadisNeural`). If no scene has narration text, the renderer creates a silent video with captions from any available on-screen text.
 
 ## Configuration
 
@@ -32,17 +31,16 @@ Copy `.env.example` to `.env` and configure:
 
 - `GEMINI_API_KEY`: Gemini API key for storyboard planning.
 - `COMFYUI_BASE_URL`: URL reachable by the backend, default `http://127.0.0.1:8188`.
-- `COMFYUI_WORKFLOW_PATH`: path to the ComfyUI API-format workflow JSON.
-- `MEDIA_OUTPUT_DIR`: local directory for generated image files.
-- `COMFYUI_TIMEOUT_SECONDS`: maximum wait for each scene image.
+- `COMFYUI_WORKFLOW_PATH`: ComfyUI API-format workflow JSON.
+- `MEDIA_OUTPUT_DIR`: local directory for generated images and MP4 files.
+- `FFMPEG_BINARY`: FFmpeg executable name or absolute path.
+- `TTS_VOICE`: Edge TTS voice, default `id-ID-GadisNeural`.
 
-The workflow template recognizes these exact placeholder values: `{{PROMPT}}`, `{{NEGATIVE_PROMPT}}`, `{{WIDTH}}`, `{{HEIGHT}}`, and `{{SEED}}`. Keep those placeholders in the matching workflow inputs when adapting the graph.
-
-The included default workflow uses SDXL and standard ComfyUI nodes. Install the matching SDXL checkpoint in ComfyUI before running it. The backend and ComfyUI must be able to reach one another over the configured network. If the backend runs in a cloud container, `127.0.0.1` refers to that container—not your personal computer—so configure a reachable ComfyUI host instead.
+The default ComfyUI workflow expects `sd_xl_base_1.0.safetensors`. Its placeholders are `{{PROMPT}}`, `{{NEGATIVE_PROMPT}}`, `{{WIDTH}}`, `{{HEIGHT}}`, and `{{SEED}}`. If the backend runs in a cloud container, `127.0.0.1` refers to that container, not your personal computer.
 
 ## Run the backend
 
-Requirements: Python 3.11 or newer.
+Requirements: Python 3.11+, FFmpeg with libass subtitle support, a reachable ComfyUI server for image generation, and internet access for Edge TTS.
 
 ```bash
 cd backend
@@ -63,6 +61,7 @@ API documentation: http://127.0.0.1:8000/docs
 - `GET /api/v1/jobs/{job_id}`
 - `POST /api/v1/jobs/{job_id}/plan`
 - `POST /api/v1/jobs/{job_id}/assets`
+- `POST /api/v1/jobs/{job_id}/render`
 - `GET /media/{job_id}/{filename}`
 
-Never commit real API keys, access tokens, generated media, or local database files.
+Never commit API keys, access tokens, generated media, or local database files.
