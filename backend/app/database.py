@@ -85,7 +85,7 @@ class JobRepository:
         return [self._decode(row) for row in rows]
 
     def save_plan(self, job_id: UUID, plan: dict[str, Any]) -> dict[str, Any] | None:
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         with self._connect() as connection:
             connection.execute(
                 """
@@ -98,7 +98,7 @@ class JobRepository:
         return self.get(job_id)
 
     def mark_plan_failed(self, job_id: UUID, message: str) -> None:
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         with self._connect() as connection:
             connection.execute(
                 "UPDATE video_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?",
