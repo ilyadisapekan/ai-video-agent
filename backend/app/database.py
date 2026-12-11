@@ -102,6 +102,47 @@ class JobRepository:
             )
         return self.get(job_id)
 
+
+    def start_pipeline(self, job_id: UUID) -> bool:
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE video_jobs
+                SET status = ?, progress = ?, error = NULL, updated_at = ?
+                WHERE id = ? AND status IN (
+                    'queued', 'planning_failed', 'assets_failed',
+                    'render_failed', 'pipeline_failed'
+                )
+                """,
+                ("pipeline_queued", 1, now, str(job_id)),
+            )
+        return cursor.rowcount == 1
+
+    def set_pipeline_stage(self, job_id: UUID, stage: str, progress: int) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE video_jobs
+                SET status = ?, progress = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (stage, max(0, min(progress, 99)), now, str(job_id)),
+            )
+
+    def mark_pipeline_failed(self, job_id: UUID, message: str) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE video_jobs
+                SET status = ?, error = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                ("pipeline_failed", message[:1000], now, str(job_id)),
+            )
+
     def mark_plan_failed(self, job_id: UUID, message: str) -> None:
         now = datetime.now(UTC).isoformat()
         with self._connect() as connection:
