@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException, Query, status
 
 from app.config import get_settings
 from app.database import JobRepository
+from app.media import PexelsImageProvider
 from app.planner import GeminiPlanner
 from app.schemas import JobCreate, JobResponse
 
@@ -115,3 +116,42 @@ async def create_job_plan(job_id: UUID) -> dict:
     except (httpx.TimeoutException, httpx.RequestError) as exc:
         repo.mark_plan_failed(job_id, "Could not connect to Gemini API.")
         raise HTTPException(status_code=502, detail="Tidak dapat menghubungi Gemini API.") from exc
+
+
+@app.post(
+    settings.api_prefix + "/jobs/{job_id}/assets",
+    response_model=JobResponse,
+    tags=["production"],
+)
+async def create_job_assets(job_id: UUID) -> dict:
+    repo = get_repository()
+    job = repo.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Video job not found")
+    if not job.get("plan"):
+        raise HTTPException(status_code=409, detail="Generate the storyboard before searching for assets.")
+    if job.get("assets"):
+        return job
+
+    try:
+        assets = await PexelsImageProvider(settings).create_scene_assets(
+            job["plan"], job["aspect_ratio"]
+        )
+        if not assets:
+            raise HTTPException(
+                status_code=404,
+                detail="No stock images were found for the storyboard scenes.",
+            )
+        saved_job = repo.save_assets(job_id, assets)
+        if saved_job is None:
+            raise HTTPException(status_code=404, detail="Video job not found")
+        return saved_job
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Pexels API returned HTTP {exc.response.status_code}. Check the API key.",
+        ) from exc
+    except (httpx.TimeoutException, httpx.RequestError) as exc:
+        raise HTTPException(status_code=502, detail="Tidak dapat menghubungi Pexels API.") from exc
