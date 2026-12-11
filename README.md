@@ -1,2 +1,54 @@
-# ai-video-agent
-Autonomous AI Agent for End-to-End Video Creation
+# AI Video Agent
+
+An automated production system for short-form social videos, long-form YouTube videos, and cinematic AI-assisted videos.
+
+## Project status
+
+**Phase 1 — backend foundation**
+
+- FastAPI application and interactive API docs.
+- SQLite-backed video job records.
+- Validated job creation, listing, and retrieval.
+- Environment-based configuration; secrets are not stored in Git.
+- Basic API tests and continuous-integration workflow.
+
+The current API queues and stores jobs. It does **not** yet generate or render finished videos. Provider integrations, orchestration workers, media acquisition, voice, subtitles, FFmpeg rendering, and the web dashboard are planned subsequent phases.
+
+## Repository layout
+
+```text
+backend/
+  app/
+    config.py       # environment settings
+    database.py     # SQLite persistence
+    main.py         # FastAPI routes
+    schemas.py      # request and response contracts
+  tests/
+.env.example
+```
+
+## Run the backend
+
+Requirements: Python 3.11 or newer.
+
+```bash
+cd backend
+python -m venv .venv
+source .venv/bin/activate  # Windows: .venv\\Scripts\\activate
+pip install -e ".[dev]"
+cp ../.env.example ../.env
+uvicorn app.main:app --reload
+```
+
+API documentation: http://127.0.0.1:8000/docs
+
+Health check: http://127.0.0.1:8000/api/v1/health
+
+## Initial API
+
+- `GET /api/v1/health`
+- `POST /api/v1/jobs`
+- `GET /api/v1/jobs`
+- `GET /api/v1/jobs/{job_id}`
+
+Never commit real API keys, access tokens, or local database files.
