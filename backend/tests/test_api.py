@@ -41,3 +41,37 @@ def test_render_requires_storyboard_and_assets() -> None:
         response = client.post(f"/api/v1/jobs/{job_id}/render")
 
     assert response.status_code == 409
+
+
+def test_automatic_pipeline_rejects_long_form_jobs() -> None:
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/v1/jobs",
+            json={
+                "prompt": "Buat video dokumenter panjang tentang sejarah Indonesia",
+                "video_format": "long",
+                "target_duration_seconds": 600,
+            },
+        )
+        job_id = created.json()["id"]
+        response = client.post(f"/api/v1/jobs/{job_id}/run")
+
+    assert response.status_code == 422
+    assert "hanya mendukung video pendek" in response.json()["detail"]
+
+
+def test_automatic_pipeline_rejects_shorts_over_three_minutes() -> None:
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/v1/jobs",
+            json={
+                "prompt": "Buat video singkat edukasi tentang planet Mars",
+                "video_format": "short",
+                "target_duration_seconds": 240,
+            },
+        )
+        job_id = created.json()["id"]
+        response = client.post(f"/api/v1/jobs/{job_id}/run")
+
+    assert response.status_code == 422
+    assert "maksimal 180 detik" in response.json()["detail"]
