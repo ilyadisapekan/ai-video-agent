@@ -76,7 +76,7 @@ def list_jobs(limit: int = Query(default=20, ge=1, le=100)) -> list[dict]:
     return get_repository().list(limit)
 
 
-@app.get(f"{settings.api_prefix}/jobs/{job_id}", response_model=JobResponse, tags=["jobs"])
+@app.get(settings.api_prefix + "/jobs/{job_id}", response_model=JobResponse, tags=["jobs"])
 def get_job(job_id: UUID) -> dict:
     job = get_repository().get(job_id)
     if job is None:
@@ -85,7 +85,7 @@ def get_job(job_id: UUID) -> dict:
 
 
 @app.post(
-    f"{settings.api_prefix}/jobs/{job_id}/plan",
+    settings.api_prefix + "/jobs/{job_id}/plan",
     response_model=JobResponse,
     tags=["production"],
 )
