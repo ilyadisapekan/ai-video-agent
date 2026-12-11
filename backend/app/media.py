@@ -1,74 +1,141 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import httpx
 
 from app.config import Settings
 
 
-class PexelsImageProvider:
-    """Finds licensed stock-photo candidates for storyboard scenes."""
+_PLACEHOLDERS = {
+    "{{PROMPT}}": None,
+    "{{NEGATIVE_PROMPT}}": "text, watermark, logo, blurry, low quality, malformed anatomy",
+    "{{WIDTH}}": 1024,
+    "{{HEIGHT}}": 1024,
+    "{{SEED}}": 0,
+}
 
-    endpoint = "https://api.pexels.com/v1/search"
-    license_url = "https://www.pexels.com/license/"
+
+def _replace_placeholders(value: Any, replacements: dict[str, Any]) -> Any:
+    if isinstance(value, dict):
+        return {key: _replace_placeholders(item, replacements) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_replace_placeholders(item, replacements) for item in value]
+    if isinstance(value, str) and value in replacements:
+        return replacements[value]
+    return value
+
+
+class ComfyUIImageProvider:
+    """Generates original scene images through a user-hosted ComfyUI API instance."""
 
     def __init__(self, settings: Settings) -> None:
-        self.api_key = settings.pexels_api_key
+        self.base_url = settings.comfyui_base_url.rstrip("/")
+        self.workflow_path = Path(settings.comfyui_workflow_path).expanduser()
+        self.output_dir = Path(settings.media_output_dir).expanduser()
+        self.timeout_seconds = settings.comfyui_timeout_seconds
 
     @staticmethod
-    def _asset_from_photo(scene_number: int, photo: dict[str, Any]) -> dict[str, Any]:
-        sources = photo.get("src") or {}
-        image_url = sources.get("large2x") or sources.get("large") or sources.get("original")
-        if not image_url:
-            raise ValueError("Pexels photo did not include a usable image URL.")
-        return {
-            "scene_number": scene_number,
-            "provider": "pexels",
-            "provider_asset_id": str(photo.get("id", "")),
-            "photographer": photo.get("photographer", "Unknown"),
-            "source_url": photo.get("url", ""),
-            "image_url": image_url,
-            "width": photo.get("width"),
-            "height": photo.get("height"),
-            "alt": photo.get("alt") or "",
-            "license_url": PexelsImageProvider.license_url,
-        }
+    def dimensions_for(aspect_ratio: str) -> tuple[int, int]:
+        if aspect_ratio == "9:16":
+            return 768, 1344
+        if aspect_ratio == "16:9":
+            return 1344, 768
+        return 1024, 1024
 
-    async def search_scene_image(
-        self, scene_number: int, query: str, aspect_ratio: str
-    ) -> dict[str, Any] | None:
-        if not self.api_key:
-            raise RuntimeError("PEXELS_API_KEY belum dikonfigurasi.")
-        orientation = "portrait" if aspect_ratio == "9:16" else "landscape"
-        if aspect_ratio == "1:1":
-            orientation = "square"
-
-        async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
-            response = await client.get(
-                self.endpoint,
-                headers={"Authorization": self.api_key},
-                params={
-                    "query": query[:240],
-                    "orientation": orientation,
-                    "per_page": 1,
-                    "page": 1,
-                },
+    def build_workflow(self, prompt: str, aspect_ratio: str, seed: int) -> dict[str, Any]:
+        if not self.workflow_path.is_file():
+            raise RuntimeError(
+                f"Workflow ComfyUI tidak ditemukan: {self.workflow_path}. "
+                "Atur COMFYUI_WORKFLOW_PATH ke file workflow API."
             )
+        try:
+            workflow = json.loads(self.workflow_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise RuntimeError("File workflow ComfyUI tidak dapat dibaca sebagai JSON.") from exc
+        width, height = self.dimensions_for(aspect_ratio)
+        replacements = {
+            "{{PROMPT}}": prompt,
+            "{{NEGATIVE_PROMPT}}": _PLACEHOLDERS["{{NEGATIVE_PROMPT}}"],
+            "{{WIDTH}}": width,
+            "{{HEIGHT}}": height,
+            "{{SEED}}": seed,
+        }
+        return _replace_placeholders(workflow, replacements)
+
+    async def _wait_for_image(
+        self, client: httpx.AsyncClient, prompt_id: str
+    ) -> dict[str, Any]:
+        deadline = asyncio.get_running_loop().time() + self.timeout_seconds
+        while asyncio.get_running_loop().time() < deadline:
+            response = await client.get(f"{self.base_url}/history/{prompt_id}")
             response.raise_for_status()
-        photos = response.json().get("photos", [])
-        if not photos:
-            return None
-        return self._asset_from_photo(scene_number, photos[0])
+            history = response.json().get(prompt_id, {})
+            for node in history.get("outputs", {}).values():
+                images = node.get("images") or []
+                if images:
+                    return images[0]
+            await asyncio.sleep(1)
+        raise TimeoutError("ComfyUI tidak menyelesaikan generasi gambar sebelum batas waktu.")
 
     async def create_scene_assets(
-        self, plan: dict[str, Any], aspect_ratio: str
+        self, job_id: UUID, plan: dict[str, Any], aspect_ratio: str
     ) -> list[dict[str, Any]]:
-        assets: list[dict[str, Any]] = []
-        for scene in plan.get("scenes", []):
-            asset = await self.search_scene_image(
-                int(scene["scene_number"]),
-                str(scene["visual_prompt"]),
-                aspect_ratio,
+        if not self.workflow_path.is_file():
+            raise RuntimeError(
+                "Workflow ComfyUI belum dikonfigurasi. Periksa COMFYUI_WORKFLOW_PATH."
             )
-            if asset:
-                assets.append(asset)
+        job_dir = self.output_dir / str(job_id)
+        job_dir.mkdir(parents=True, exist_ok=True)
+        assets: list[dict[str, Any]] = []
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
+            for scene in plan.get("scenes", []):
+                scene_number = int(scene["scene_number"])
+                prompt = str(scene["visual_prompt"])
+                workflow = self.build_workflow(
+                    prompt, aspect_ratio, seed=scene_number * 104729
+                )
+                queued = await client.post(
+                    f"{self.base_url}/prompt", json={"prompt": workflow}
+                )
+                queued.raise_for_status()
+                prompt_id = queued.json().get("prompt_id")
+                if not prompt_id:
+                    raise RuntimeError("ComfyUI tidak mengembalikan prompt_id.")
+                image_info = await self._wait_for_image(client, str(prompt_id))
+                filename = Path(str(image_info.get("filename", ""))).name
+                subfolder = str(image_info.get("subfolder", ""))
+                image_type = str(image_info.get("type", "output"))
+                if not filename or filename in {".", ".."}:
+                    raise RuntimeError("ComfyUI mengembalikan nama file gambar yang tidak valid.")
+                image_response = await client.get(
+                    f"{self.base_url}/view",
+                    params={
+                        "filename": filename,
+                        "subfolder": subfolder,
+                        "type": image_type,
+                    },
+                )
+                image_response.raise_for_status()
+                suffix = Path(filename).suffix.lower()
+                if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
+                    suffix = ".png"
+                local_name = f"scene_{scene_number:03d}{suffix}"
+                (job_dir / local_name).write_bytes(image_response.content)
+                assets.append(
+                    {
+                        "scene_number": scene_number,
+                        "provider": "comfyui",
+                        "provider_asset_id": str(prompt_id),
+                        "image_url": f"/media/{job_id}/{local_name}",
+                        "prompt": prompt,
+                        "width": self.dimensions_for(aspect_ratio)[0],
+                        "height": self.dimensions_for(aspect_ratio)[1],
+                    }
+                )
         return assets
