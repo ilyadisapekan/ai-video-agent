@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     comfyui_workflow_path: str = "./workflows/comfyui_sdxl_api.json"
     media_output_dir: str = "./data/generated"
     comfyui_timeout_seconds: int = 240
+    ffmpeg_binary: str = "ffmpeg"
+    tts_voice: str = "id-ID-GadisNeural"
+    default_render_aspect_ratio: str = "9:16"
 
     model_config = SettingsConfigDict(
         env_file="../.env",
