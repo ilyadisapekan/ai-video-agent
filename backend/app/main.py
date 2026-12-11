@@ -1,10 +1,12 @@
 from contextlib import asynccontextmanager
 from uuid import UUID, uuid4
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query, status
 
 from app.config import get_settings
 from app.database import JobRepository
+from app.planner import GeminiPlanner
 from app.schemas import JobCreate, JobResponse
 
 
@@ -22,8 +24,8 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.1.0",
-    description="API foundation for automated short-form, long-form, and cinematic video production.",
+    version="0.2.0",
+    description="API for AI-assisted video planning and production workflows.",
     lifespan=lifespan,
 )
 
@@ -80,3 +82,36 @@ def get_job(job_id: UUID) -> dict:
     if job is None:
         raise HTTPException(status_code=404, detail="Video job not found")
     return job
+
+
+@app.post(
+    f"{settings.api_prefix}/jobs/{job_id}/plan",
+    response_model=JobResponse,
+    tags=["production"],
+)
+async def create_job_plan(job_id: UUID) -> dict:
+    repo = get_repository()
+    job = repo.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Video job not found")
+    if job.get("plan"):
+        return job
+
+    try:
+        plan = await GeminiPlanner(settings).create_plan(job)
+        planned_job = repo.save_plan(job_id, plan)
+        if planned_job is None:
+            raise HTTPException(status_code=404, detail="Video job not found")
+        return planned_job
+    except RuntimeError as exc:
+        repo.mark_plan_failed(job_id, str(exc))
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPStatusError as exc:
+        repo.mark_plan_failed(job_id, "Gemini API request failed.")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Gemini API returned HTTP {exc.response.status_code}. Check model availability and API key.",
+        ) from exc
+    except (httpx.TimeoutException, httpx.RequestError) as exc:
+        repo.mark_plan_failed(job_id, "Could not connect to Gemini API.")
+        raise HTTPException(status_code=502, detail="Tidak dapat menghubungi Gemini API.") from exc
