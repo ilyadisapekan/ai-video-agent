@@ -33,6 +33,7 @@ class JobRepository:
                     progress INTEGER NOT NULL DEFAULT 0,
                     error TEXT,
                     plan_json TEXT,
+                    assets_json TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -43,6 +44,8 @@ class JobRepository:
             }
             if "plan_json" not in columns:
                 connection.execute("ALTER TABLE video_jobs ADD COLUMN plan_json TEXT")
+            if "assets_json" not in columns:
+                connection.execute("ALTER TABLE video_jobs ADD COLUMN assets_json TEXT")
 
     @staticmethod
     def _decode(row: sqlite3.Row | None) -> dict[str, Any] | None:
@@ -51,6 +54,8 @@ class JobRepository:
         record = dict(row)
         raw_plan = record.pop("plan_json", None)
         record["plan"] = json.loads(raw_plan) if raw_plan else None
+        raw_assets = record.pop("assets_json", None)
+        record["assets"] = json.loads(raw_assets) if raw_assets else None
         return record
 
     def create(self, job: dict[str, Any]) -> dict[str, Any]:
@@ -99,3 +104,18 @@ class JobRepository:
                 "UPDATE video_jobs SET status = ?, error = ?, updated_at = ? WHERE id = ?",
                 ("planning_failed", message[:1000], now, str(job_id)),
             )
+
+    def save_assets(
+        self, job_id: UUID, assets: list[dict[str, Any]]
+    ) -> dict[str, Any] | None:
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE video_jobs
+                SET assets_json = ?, status = ?, progress = ?, error = NULL, updated_at = ?
+                WHERE id = ?
+                """,
+                (json.dumps(assets, ensure_ascii=False), "assets_ready", 25, now, str(job_id)),
+            )
+        return self.get(job_id)
