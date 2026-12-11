@@ -18,11 +18,12 @@ Open `/docs` for API documentation and `/api/v1/health` for the health check.
 
 ## Automated production flow
 
-1. Create a job: `POST /api/v1/jobs`.
-2. Generate the storyboard: `POST /api/v1/jobs/{job_id}/plan`.
-3. Generate original scene images: `POST /api/v1/jobs/{job_id}/assets`.
-4. Render the finished MP4: `POST /api/v1/jobs/{job_id}/render`.
-5. Read the job: `GET /api/v1/jobs/{job_id}`; its `render` object contains the MP4 and subtitle URLs.
+1. Create a job with `video_format: "short"` and `aspect_ratio: "9:16"` using `POST /api/v1/jobs`.
+2. Start all production stages with `POST /api/v1/jobs/{job_id}/run` (HTTP 202).
+3. Poll `GET /api/v1/jobs/{job_id}` and follow `status` and `progress`.
+4. When status is `completed`, read `render.video_url` and `render.subtitle_url`.
+
+The automatic route currently supports short-form videos up to 180 seconds. Existing individual planning, asset, and render routes remain available. The route uses FastAPI background tasks, which are convenient for this MVP but are not a durable queue: if the API process stops mid-job, work may be interrupted. A separate persistent worker is a later hardening step.
 
 ComfyUI generates the original still images. FFmpeg applies pan/zoom motion, fades, and burned-in SRT subtitles. Edge TTS creates voiceover from each scene's narration text. Configure `FFMPEG_BINARY` and `TTS_VOICE` in the environment.
 
