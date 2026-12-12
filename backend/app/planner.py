@@ -22,6 +22,7 @@ class ProductionPlan(BaseModel):
     target_audience: str
     tone: str
     visual_style: str
+    visual_bible: str = ""
     music_direction: str
     scenes: list[Scene] = Field(min_length=1, max_length=60)
 
@@ -46,6 +47,7 @@ Return JSON only, matching this exact shape:
   "target_audience": "string",
   "tone": "string",
   "visual_style": "string",
+  "visual_bible": "string",
   "music_direction": "string",
   "scenes": [
     {{
@@ -65,6 +67,8 @@ Requirements:
 - Style: {job["style"]}.
 - User brief: {job["prompt"]}
 - Divide the timeline into coherent scenes whose durations add up to approximately the target duration.
+- The visual_bible must define persistent visual continuity: recurring character identity, age range, face, hair, clothing, accessories, color palette, environment design, and rendering style. If there is no recurring character, define stable environment and visual motifs instead.
+- Repeat exact distinctive character traits in every relevant scene visual_prompt; do not redesign the character between scenes.
 - Visual prompts must describe subject, action, environment, composition, lighting, and camera movement.
 - Avoid copyrighted characters, brands, and imitation of living artists.
 - Keep on-screen text concise and readable.
