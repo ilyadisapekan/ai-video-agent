@@ -28,7 +28,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title=settings.app_name,
-    version="0.4.0",
+    version="0.5.0",
     description="AI video planning, original visual generation, narration, subtitles, and rendering.",
     lifespan=lifespan,
 )
@@ -92,6 +92,37 @@ def get_job(job_id: UUID) -> dict:
         raise HTTPException(status_code=404, detail="Video job not found")
     return job
 
+
+@app.post(
+    settings.api_prefix + "/jobs/{job_id}/run",
+    response_model=JobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["production"],
+)
+def run_short_pipeline(job_id: UUID) -> dict:
+    repo = get_repository()
+    job = repo.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Video job not found")
+    if job["video_format"] != "short":
+        raise HTTPException(
+            status_code=422,
+            detail="Pipeline otomatis saat ini hanya mendukung video pendek (short).",
+        )
+    if job["target_duration_seconds"] > 180:
+        raise HTTPException(
+            status_code=422,
+            detail="Durasi video pendek maksimal 180 detik.",
+        )
+    if not repo.start_pipeline(job_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Job sedang diproses atau tidak dapat dimasukkan ke antrean.",
+        )
+    queued_job = repo.get(job_id)
+    if queued_job is None:
+        raise HTTPException(status_code=404, detail="Video job not found")
+    return queued_job
 
 
 @app.post(
