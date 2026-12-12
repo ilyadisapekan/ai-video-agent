@@ -7,6 +7,8 @@ from PIL import Image
 from app.config import Settings
 from app.media import (
     ComfyUIImageProvider,
+    HuggingFaceImageProvider,
+    get_image_provider,
     build_scene_prompt,
     validate_image_bytes,
 )
@@ -141,3 +143,25 @@ def test_missing_workflow_has_actionable_error(tmp_path) -> None:
 
     with pytest.raises(RuntimeError, match="Workflow ComfyUI"):
         provider.build_workflow("test", "16:9", 1)
+
+
+
+def test_auto_provider_uses_huggingface_when_token_is_configured() -> None:
+    settings = Settings(hf_token="hf_test_token")
+    provider = get_image_provider(settings)
+    assert isinstance(provider, HuggingFaceImageProvider)
+
+
+def test_auto_provider_keeps_comfyui_when_no_hosted_token(tmp_path) -> None:
+    settings = Settings(
+        hf_token="",
+        comfyui_workflow_path=str(tmp_path / "workflow.json"),
+    )
+    provider = get_image_provider(settings)
+    assert isinstance(provider, ComfyUIImageProvider)
+
+
+def test_explicit_huggingface_provider_requires_token() -> None:
+    settings = Settings(image_provider="huggingface", hf_token="")
+    with pytest.raises(RuntimeError, match="HF_TOKEN"):
+        get_image_provider(settings)
