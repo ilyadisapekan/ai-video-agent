@@ -80,28 +80,29 @@ class FFmpegRenderer:
         return source_durations, display_durations, overlap
 
     @staticmethod
-    def camera_motion(index: int) -> tuple[str, str, str]:
-        """Cycle through restrained zoom and pan patterns to avoid static/repetitive shots."""
+    def camera_motion(index: int, frames: int) -> tuple[str, str, str]:
+        """Cycle through restrained zoom and pan patterns over the actual frame count."""
+        progress = f"on/{max(1, frames - 1)}"
         motions = [
             (
-                "min(1+0.12*on/(d-1),1.12)",
+                f"min(1+0.12*({progress}),1.12)",
                 "iw/2-(iw/zoom/2)",
                 "ih/2-(ih/zoom/2)",
             ),
             (
                 "if(eq(on,0),1.12,max(1.0,zoom-0.0007))",
-                "(iw-iw/zoom)*on/(d-1)",
+                f"(iw-iw/zoom)*({progress})",
                 "ih/2-(ih/zoom/2)",
             ),
             (
-                "min(1+0.10*on/(d-1),1.10)",
-                "(iw-iw/zoom)*(1-on/(d-1))",
-                "(ih-ih/zoom)*on/(d-1)",
+                f"min(1+0.10*({progress}),1.10)",
+                f"(iw-iw/zoom)*(1-({progress}))",
+                f"(ih-ih/zoom)*({progress})",
             ),
             (
-                "min(1+0.10*on/(d-1),1.10)",
-                "(iw-iw/zoom)*on/(d-1)",
-                "(ih-ih/zoom)*(1-on/(d-1))",
+                f"min(1+0.10*({progress}),1.10)",
+                f"(iw-iw/zoom)*({progress})",
+                f"(ih-ih/zoom)*(1-({progress}))",
             ),
         ]
         return motions[index % len(motions)]
@@ -222,7 +223,7 @@ class FFmpegRenderer:
         filters: list[str] = []
         for index, duration in enumerate(source_durations):
             frames = max(2, round(duration * self.fps))
-            zoom, pan_x, pan_y = self.camera_motion(index)
+            zoom, pan_x, pan_y = self.camera_motion(index, frames)
             filters.append(
                 f"[{index}:v]scale={width * 2}:{height * 2}:"
                 f"force_original_aspect_ratio=increase,"
