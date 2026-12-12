@@ -214,8 +214,10 @@ class FFmpegRenderer:
         audio_path = await self._create_narration(ordered_scenes, job_dir)
 
         command = [self.ffmpeg_bin, "-y"]
-        for image_path, duration in zip(image_paths, source_durations, strict=True):
-            command.extend(["-loop", "1", "-t", f"{duration:.3f}", "-i", str(image_path)])
+        for image_path in image_paths:
+            # A single still frame is expanded by zoompan's d=frames setting below.
+            # Looping the input here would multiply the requested frame count.
+            command.extend(["-i", str(image_path)])
 
         filters: list[str] = []
         for index, duration in enumerate(source_durations):
