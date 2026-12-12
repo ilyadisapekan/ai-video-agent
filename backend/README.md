@@ -4,7 +4,7 @@ FastAPI orchestration service for AI Video Agent.
 
 ## Run locally
 
-Requirements: Python 3.11+, FFmpeg with libass subtitle support, reachable ComfyUI for image generation, and internet access for Edge TTS.
+Requirements: Python 3.11+, FFmpeg with libass subtitle support, Gemini API access, and internet access for Edge TTS. Image generation can use hosted Hugging Face Inference Providers or a reachable ComfyUI instance.
 
 ```bash
 python -m venv .venv
@@ -26,6 +26,13 @@ Open `/docs` for API documentation and `/api/v1/health` for the health check.
 The automatic route currently supports short-form videos up to 180 seconds. Existing individual planning, asset, and render routes remain available. The API writes work to a durable SQLite queue. Start one worker process separately with `python -m app.worker` from this `backend` directory. The API and worker must share the same `DATABASE_PATH` and `MEDIA_OUTPUT_DIR`.
 
 ComfyUI generates original still images. Downloaded images are decoded and validated before saving. FFmpeg applies varied Ken Burns-style camera moves, brief fades through black between scenes, and burned-in subtitles. Scene durations are normalized so the final video remains at the requested duration. Crossfade is deferred until it can be validated against the target FFmpeg runtime. Edge TTS creates voiceover from scene narration. Configure `FFMPEG_BINARY` and `TTS_VOICE` in the environment.
+
+
+### Hosted image generation (no local ComfyUI required)
+
+Set `IMAGE_PROVIDER=huggingface` and provide `HF_TOKEN` to generate original scene images through Hugging Face Inference Providers. The default model is `black-forest-labs/FLUX.1-dev`; change `HF_IMAGE_MODEL` to another text-to-image model available to your Hugging Face account. With `IMAGE_PROVIDER=auto` (the default), the backend selects Hugging Face when `HF_TOKEN` is present and otherwise uses ComfyUI. Set `IMAGE_PROVIDER=comfyui` to force the local ComfyUI route.
+
+This removes the requirement to install a GPU and ComfyUI on the user's computer, but it does **not** guarantee free generation. Hugging Face's current pricing page says free accounts have no included Inference Providers credits; paid credits may be required. The application does not purchase credits or enable billing. Check your Hugging Face billing and model/provider availability before running generation. Store `HF_TOKEN` as a deployment secret; never commit it.
 
 ### Optional character reference
 
