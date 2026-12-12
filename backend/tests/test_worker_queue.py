@@ -21,7 +21,6 @@ def _new_job() -> dict:
 def test_pipeline_job_is_claimed_once(tmp_path) -> None:
     repository = JobRepository(str(tmp_path / "jobs.db"))
     job = repository.create(_new_job())
-    job_id = uuid4()
     queued_id = UUID(job["id"])
     assert repository.start_pipeline(queued_id) is True
     assert repository.claim_next_pipeline_job() == queued_id
