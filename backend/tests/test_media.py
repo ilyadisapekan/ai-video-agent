@@ -1,7 +1,15 @@
 import json
+from io import BytesIO
+
+import pytest
+from PIL import Image
 
 from app.config import Settings
-from app.media import ComfyUIImageProvider, build_scene_prompt
+from app.media import (
+    ComfyUIImageProvider,
+    build_scene_prompt,
+    validate_image_bytes,
+)
 
 
 def test_dimensions_follow_video_aspect_ratio(tmp_path) -> None:
@@ -59,6 +67,27 @@ def test_shared_visual_bible_is_applied_to_every_scene() -> None:
     assert "stylized 3D animation" in first
     assert "She walks through a forest." in first
     assert "She looks at the sunrise." in second
+
+
+def test_validate_image_bytes_returns_actual_dimensions() -> None:
+    buffer = BytesIO()
+    Image.new("RGB", (128, 96)).save(buffer, format="PNG")
+
+    assert validate_image_bytes(buffer.getvalue()) == (128, 96)
+
+
+@pytest.mark.parametrize("content", [b"", b"not an image"])
+def test_validate_image_bytes_rejects_invalid_content(content: bytes) -> None:
+    with pytest.raises(ValueError):
+        validate_image_bytes(content)
+
+
+def test_validate_image_bytes_rejects_tiny_images() -> None:
+    buffer = BytesIO()
+    Image.new("RGB", (16, 16)).save(buffer, format="PNG")
+
+    with pytest.raises(ValueError, match="Resolusi gambar terlalu kecil"):
+        validate_image_bytes(buffer.getvalue())
 
 
 def test_missing_workflow_has_actionable_error(tmp_path) -> None:
