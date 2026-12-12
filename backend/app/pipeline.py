@@ -2,7 +2,7 @@ from uuid import UUID
 
 from app.config import Settings
 from app.database import JobRepository
-from app.media import ComfyUIImageProvider
+from app.media import get_image_provider
 from app.planner import GeminiPlanner
 from app.renderer import FFmpegRenderer
 
@@ -24,7 +24,7 @@ async def process_short_pipeline(
 
         if not job.get("assets"):
             repository.set_pipeline_stage(job_id, "generating_assets", 20)
-            assets = await ComfyUIImageProvider(settings).create_scene_assets(
+            assets = await get_image_provider(settings).create_scene_assets(
                 job_id, job["plan"], job["aspect_ratio"]
             )
             if not assets:
