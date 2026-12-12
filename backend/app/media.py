@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 import httpx
+from PIL import Image, UnidentifiedImageError
 
 from app.config import Settings
 
@@ -28,6 +30,23 @@ def _replace_placeholders(value: Any, replacements: dict[str, Any]) -> Any:
     if isinstance(value, str) and value in replacements:
         return replacements[value]
     return value
+
+
+def validate_image_bytes(content: bytes) -> tuple[int, int]:
+    """Decode and verify a generated image before it enters the render pipeline."""
+    if not content:
+        raise ValueError("ComfyUI mengembalikan gambar kosong.")
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            image.verify()
+        with Image.open(io.BytesIO(content)) as image:
+            width, height = image.size
+            image.load()
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
+        raise ValueError("ComfyUI mengembalikan file gambar yang rusak atau tidak valid.") from exc
+    if width < 64 or height < 64:
+        raise ValueError(f"Resolusi gambar terlalu kecil: {width}x{height}.")
+    return width, height
 
 
 def build_scene_prompt(plan: dict[str, Any], scene: dict[str, Any]) -> str:
@@ -132,6 +151,7 @@ class ComfyUIImageProvider:
                     },
                 )
                 image_response.raise_for_status()
+                width, height = validate_image_bytes(image_response.content)
                 suffix = Path(filename).suffix.lower()
                 if suffix not in {".png", ".jpg", ".jpeg", ".webp"}:
                     suffix = ".png"
@@ -144,8 +164,8 @@ class ComfyUIImageProvider:
                         "provider_asset_id": str(prompt_id),
                         "image_url": f"/media/{job_id}/{local_name}",
                         "prompt": prompt,
-                        "width": self.dimensions_for(aspect_ratio)[0],
-                        "height": self.dimensions_for(aspect_ratio)[1],
+                        "width": width,
+                        "height": height,
                     }
                 )
         return assets
