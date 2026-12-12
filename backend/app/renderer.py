@@ -12,7 +12,9 @@ from app.config import Settings
 
 
 class FFmpegRenderer:
-    """Turns generated scene stills into a subtitled MP4 with motion and TTS narration."""
+    """Turns generated scene stills into a subtitled MP4 with camera motion and transitions."""
+
+    TRANSITION_SECONDS = 0.35
 
     def __init__(self, settings: Settings) -> None:
         self.output_dir = Path(settings.media_output_dir).expanduser()
@@ -54,6 +56,55 @@ class FFmpegRenderer:
                 )
             cursor += duration
         return "\n".join(entries)
+
+    @classmethod
+    def scene_timing(
+        cls, raw_durations: list[int], target_seconds: int
+    ) -> tuple[list[float], list[float], float]:
+        """Return source clip lengths, subtitle display lengths, and overlap duration."""
+        if not raw_durations:
+            raise ValueError("Minimal satu adegan diperlukan untuk menghitung durasi.")
+        total_raw = sum(max(1, value) for value in raw_durations)
+        base = [target_seconds * max(1, value) / total_raw for value in raw_durations]
+        if len(base) == 1:
+            return [float(target_seconds)], [float(target_seconds)], 0.0
+        overlap = min(cls.TRANSITION_SECONDS, min(base) * 0.4)
+        extended_total = target_seconds + overlap * (len(base) - 1)
+        source_durations = [extended_total * value / target_seconds for value in base]
+        source_durations[-1] = extended_total - sum(source_durations[:-1])
+        display_durations = [
+            source_durations[index] - (overlap if index < len(base) - 1 else 0.0)
+            for index in range(len(base))
+        ]
+        display_durations[-1] = target_seconds - sum(display_durations[:-1])
+        return source_durations, display_durations, overlap
+
+    @staticmethod
+    def camera_motion(index: int) -> tuple[str, str, str]:
+        """Cycle through restrained zoom and pan patterns to avoid static/repetitive shots."""
+        motions = [
+            (
+                "min(1+0.12*on/(d-1),1.12)",
+                "iw/2-(iw/zoom/2)",
+                "ih/2-(ih/zoom/2)",
+            ),
+            (
+                "if(eq(on,0),1.12,max(1.0,zoom-0.0007))",
+                "(iw-iw/zoom)*on/(d-1)",
+                "ih/2-(ih/zoom/2)",
+            ),
+            (
+                "min(1+0.10*on/(d-1),1.10)",
+                "(iw-iw/zoom)*(1-on/(d-1))",
+                "(ih-ih/zoom)*on/(d-1)",
+            ),
+            (
+                "min(1+0.10*on/(d-1),1.10)",
+                "(iw-iw/zoom)*on/(d-1)",
+                "(ih-ih/zoom)*(1-on/(d-1))",
+            ),
+        ]
+        return motions[index % len(motions)]
 
     @staticmethod
     def _run(command: list[str]) -> None:
@@ -139,10 +190,9 @@ class FFmpegRenderer:
         raw_durations = [
             max(1, int(scene.get("duration_seconds", 1))) for scene in ordered_scenes
         ]
-        total_raw = sum(raw_durations)
-        durations = [target * value / total_raw for value in raw_durations]
-        # Keep frame boundaries exact and avoid floating point drift at the final scene.
-        durations[-1] = target - sum(durations[:-1])
+        source_durations, subtitle_durations, overlap = self.scene_timing(
+            raw_durations, target
+        )
 
         image_paths: list[Path] = []
         for scene in ordered_scenes:
@@ -158,36 +208,43 @@ class FFmpegRenderer:
 
         subtitle_path = job_dir / "subtitles.srt"
         subtitle_path.write_text(
-            self.build_srt(ordered_scenes, durations),
+            self.build_srt(ordered_scenes, subtitle_durations),
             encoding="utf-8",
         )
         audio_path = await self._create_narration(ordered_scenes, job_dir)
 
         command = [self.ffmpeg_bin, "-y"]
-        for image_path, duration in zip(image_paths, durations, strict=True):
+        for image_path, duration in zip(image_paths, source_durations, strict=True):
             command.extend(["-loop", "1", "-t", f"{duration:.3f}", "-i", str(image_path)])
 
         filters: list[str] = []
-        labels: list[str] = []
-        for index, duration in enumerate(durations):
-            frames = max(1, round(duration * self.fps))
-            fade_out_start = max(0.0, duration - 0.35)
+        for index, duration in enumerate(source_durations):
+            frames = max(2, round(duration * self.fps))
+            zoom, pan_x, pan_y = self.camera_motion(index)
             filters.append(
                 f"[{index}:v]scale={width * 2}:{height * 2}:"
                 f"force_original_aspect_ratio=increase,"
                 f"crop={width * 2}:{height * 2},"
-                f"zoompan=z='min(zoom+0.0007,1.12)':d={frames}:"
-                f"s={width}x{height}:fps={self.fps},"
-                f"trim=duration={duration:.3f},setpts=PTS-STARTPTS,"
-                f"fade=t=in:st=0:d=0.35,"
-                f"fade=t=out:st={fade_out_start:.3f}:d=0.35[v{index}]"
+                f"zoompan=z='{zoom}':x='{pan_x}':y='{pan_y}':"
+                f"d={frames}:s={width}x{height}:fps={self.fps},"
+                f"trim=duration={duration:.3f},settb=AVTB,setpts=PTS-STARTPTS"
+                f"[v{index}]"
             )
-            labels.append(f"[v{index}]")
 
-        concat_inputs = "".join(labels)
+        current_label = "v0"
+        elapsed = source_durations[0]
+        for index in range(1, len(source_durations)):
+            next_label = f"xf{index}"
+            offset = elapsed - overlap
+            filters.append(
+                f"[{current_label}][v{index}]xfade=transition=fade:"
+                f"duration={overlap:.3f}:offset={offset:.3f}[{next_label}]"
+            )
+            current_label = next_label
+            elapsed += source_durations[index] - overlap
+
         filters.append(
-            f"{concat_inputs}concat=n={len(labels)}:v=1:a=0,"
-            f"subtitles=filename='{subtitle_path.as_posix()}':"
+            f"[{current_label}]subtitles=filename='{subtitle_path.as_posix()}':"
             "force_style='FontName=DejaVu Sans,FontSize=24,Outline=2,"
             "Shadow=1,Alignment=2,MarginV=55'[vout]"
         )
@@ -208,6 +265,8 @@ class FFmpegRenderer:
                 "22",
                 "-pix_fmt",
                 "yuv420p",
+                "-t",
+                str(target),
                 "-movflags",
                 "+faststart",
                 str(job_dir / "silent.mp4"),
@@ -271,4 +330,6 @@ class FFmpegRenderer:
             "width": width,
             "height": height,
             "fps": self.fps,
+            "transition": "crossfade",
+            "camera_motion": "varied_pan_zoom",
         }
