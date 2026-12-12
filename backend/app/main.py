@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import FastAPI, HTTPException, Query, status
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse
 
 from app.config import get_settings
 from app.database import JobRepository
@@ -45,9 +46,9 @@ def get_repository() -> JobRepository:
     return repository
 
 
-@app.get("/", tags=["system"])
-def root() -> dict[str, str]:
-    return {"name": settings.app_name, "status": "running", "docs": "/docs"}
+@app.get("/", tags=["system"], include_in_schema=False)
+def root() -> FileResponse:
+    return FileResponse(Path(__file__).parent / "static" / "index.html")
 
 
 @app.get(f"{settings.api_prefix}/health", tags=["system"])
