@@ -14,7 +14,7 @@ cp ../.env.example ../.env
 uvicorn app.main:app --reload
 ```
 
-Open `/docs` for API documentation and `/api/v1/health` for the health check.
+Open `/` for the browser-based AI Video Agent Studio, `/docs` for API documentation, and `/api/v1/health` for the health check.
 
 ## Automated production flow
 
@@ -43,3 +43,22 @@ For the reference to affect generated images, the selected ComfyUI API workflow 
 The default ComfyUI workflow expects `sd_xl_base_1.0.safetensors`. Configure `COMFYUI_BASE_URL` and `COMFYUI_WORKFLOW_PATH` as needed. Generated media is saved below `MEDIA_OUTPUT_DIR` and served through `/media`.
 
 The worker re-queues interrupted stages on startup. This is an at-least-once MVP: if a process stops during an external image, TTS, or render request, that stage may be repeated. Run exactly one worker instance; distributed leases and multi-worker coordination are not implemented. SQLite and local media storage must be on a persistent shared volume. For production-scale deployment, move media to object storage and add worker leases/monitoring. Keep API keys in environment variables and never commit `.env`.
+
+
+## Container deployment
+
+Build and run the API and its single background worker in one container:
+
+```bash
+docker build -t ai-video-agent .
+docker run --rm -p 8000:8000 \
+  -v ai-video-agent-data:/data \
+  -e GEMINI_API_KEY=your_gemini_key \
+  -e IMAGE_PROVIDER=huggingface \
+  -e HF_TOKEN=your_huggingface_token \
+  ai-video-agent
+```
+
+Then open `http://localhost:8000`. The named volume is required: without persistent storage, the SQLite queue and generated MP4 files can be lost when the container is replaced. Configure the platform to attach a persistent volume at `/data`. Do not place API keys in the image or commit them to Git.
+
+The application code and container are deployable, but actual AI generation requires valid Gemini and image-provider credentials. Hugging Face Inference Providers may charge for image generation; this project does not bypass provider billing or create free GPU capacity.
