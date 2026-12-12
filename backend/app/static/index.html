@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AI Video Agent</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141c30;--line:#293550;--muted:#9aa8c2;--accent:#8b9cff;--good:#56d6a0;--bad:#ff8585}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#182448 0,#0b1020 55%);color:#eef2ff;font:15px system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+main{max-width:900px;margin:auto;padding:32px 18px 60px}.brand{font-size:13px;letter-spacing:.15em;color:#aebaff;font-weight:700}.hero{margin:12px 0 24px}.hero h1{font-size:clamp(30px,6vw,48px);line-height:1.05;margin:0 0 10px}.hero p{color:var(--muted);margin:0;line-height:1.6}
+.panel{background:#141c30eF;border:1px solid var(--line);border-radius:18px;padding:22px;margin:18px 0;box-shadow:0 18px 50px #0003}
+label{display:block;font-weight:650;margin:14px 0 7px}textarea,input,select{width:100%;background:#0c1427;color:#f3f5ff;border:1px solid #34415f;border-radius:10px;padding:12px;font:inherit}textarea{min-height:112px;resize:vertical}input:focus,textarea:focus,select:focus{outline:2px solid #7185ff;border-color:transparent}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.hint{font-size:12px;color:var(--muted);margin-top:6px}
+button{border:0;border-radius:11px;background:linear-gradient(120deg,#778cff,#a28bff);color:#081020;font-weight:800;padding:13px 20px;font-size:15px;cursor:pointer;margin-top:18px;width:100%}button:disabled{opacity:.55;cursor:wait}
+.status{display:flex;justify-content:space-between;gap:10px;align-items:center}.pill{border:1px solid var(--line);border-radius:99px;padding:5px 10px;color:#c7d0e8;font-size:12px}.track{height:9px;background:#27324a;border-radius:99px;overflow:hidden;margin:14px 0}.bar{height:100%;width:0;background:linear-gradient(90deg,#6e8cff,#6de0bd);transition:width .4s}
+.error{color:var(--bad);white-space:pre-wrap}.muted{color:var(--muted)}video{width:100%;border-radius:12px;background:#050811;margin-top:12px}.hidden{display:none}.result-actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:12px}.result-actions a{color:#c4ceff}
+@media(max-width:600px){.grid{grid-template-columns:1fr}.panel{padding:16px}main{padding:24px 14px}}
+</style></head>
+<body><main>
+<div class="brand">AI VIDEO AGENT / STUDIO</div>
+<header class="hero"><h1>Ubah ide menjadi video.</h1><p>Tulis konsep. Agent menyusun storyboard, membuat visual AI, menambahkan narasi dan subtitle, lalu merender video vertikal siap Shorts, Reels, atau TikTok.</p></header>
+<section class="panel">
+<form id="form">
+<label for="prompt">Ide video</label><textarea id="prompt" minlength="8" maxlength="4000" required placeholder="Contoh: Kisah inspiratif seorang nelayan kecil yang tidak menyerah menghadapi badai..."></textarea>
+<div class="grid">
+<div><label for="duration">Durasi (detik)</label><input id="duration" type="number" min="5" max="180" value="45" required></div>
+<div><label for="style">Gaya visual</label><select id="style"><option>cinematic</option><option>3D animation</option><option>realistic film</option><option>anime</option><option>documentary</option><option>2D illustration</option></select></div>
+<div><label for="language">Bahasa narasi</label><select id="language"><option value="id">Indonesia</option><option value="en">English</option></select></div>
+<div><label for="ratio">Rasio</label><select id="ratio"><option value="9:16">9:16 — Vertikal</option><option value="1:1">1:1 — Kotak</option><option value="16:9">16:9 — Landscape</option></select></div>
+</div>
+<button id="submit" type="submit">Buat video otomatis</button>
+<p class="hint">Proses dapat memerlukan beberapa menit. Biaya layanan AI eksternal, jika ada, mengikuti akun provider yang dikonfigurasi server.</p>
+</form></section>
+<section id="progress" class="panel hidden" aria-live="polite">
+<div class="status"><strong id="stage">Menyiapkan job...</strong><span class="pill" id="percent">0%</span></div>
+<div class="track"><div class="bar" id="bar"></div></div><p id="message" class="muted">Agent sedang bekerja.</p><p id="error" class="error"></p>
+<div id="result" class="hidden"><video id="video" controls playsinline></video><div class="result-actions"><a id="download" download="ai-video-agent.mp4">Unduh video MP4</a><a id="subtitle" target="_blank" rel="noopener">Unduh subtitle SRT</a></div></div>
+</section>
+<section class="hint muted">AI Video Agent · Short-form pipeline · Original AI visuals</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);let pollTimer=null;
+const labels={queued:"Dalam antrean",pipeline_queued:"Dalam antrean",pipeline_running:"Memulai produksi",planning:"Menyusun storyboard",planned:"Storyboard selesai",generating_assets:"Membuat visual AI",assets_ready:"Visual selesai",rendering:"Merender video",completed:"Video selesai",pipeline_failed:"Produksi gagal",planning_failed:"Gagal membuat storyboard",assets_failed:"Gagal membuat visual",render_failed:"Gagal merender video"};
+function showJob(job){$("progress").classList.remove("hidden");$("stage").textContent=labels[job.status]||job.status;$("percent").textContent=(job.progress||0)+"%";$("bar").style.width=(job.progress||0)+"%";$("message").textContent=job.status==="completed"?"Video berhasil dibuat.":job.status.endsWith("failed")?"Periksa pesan kesalahan di bawah.":"Jangan tutup halaman; status diperbarui otomatis.";$("error").textContent=job.error||"";if(job.status==="completed"&&job.render){const base=job.render.video_url;$("video").src=base;$("download").href=base;$("subtitle").href=job.render.subtitle_url;$("result").classList.remove("hidden");$("submit").disabled=false;clearInterval(pollTimer)}else if(job.status.endsWith("failed")){$("submit").disabled=false;clearInterval(pollTimer)}}
+async function request(url,options){const res=await fetch(url,options);let data;try{data=await res.json()}catch{data={detail:"Respons server tidak valid"}}if(!res.ok)throw new Error(data.detail||("HTTP "+res.status));return data}
+async function poll(id){try{const job=await request("/api/v1/jobs/"+id);showJob(job)}catch(e){$("error").textContent=e.message;$("submit").disabled=false;clearInterval(pollTimer)}}
+$("form").addEventListener("submit",async e=>{e.preventDefault();clearInterval(pollTimer);$("submit").disabled=true;$("result").classList.add("hidden");$("error").textContent="";$("progress").classList.remove("hidden");$("stage").textContent="Membuat job";$("percent").textContent="0%";$("bar").style.width="0%";
+try{const job=await request("/api/v1/jobs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt:$("prompt").value,video_format:"short",aspect_ratio:$("ratio").value,language:$("language").value,target_duration_seconds:Number($("duration").value),style:$("style").value})});showJob(job);await request("/api/v1/jobs/"+job.id+"/run",{method:"POST"});await poll(job.id);pollTimer=setInterval(()=>poll(job.id),2500)}catch(err){$("error").textContent=err.message;$("submit").disabled=false}});
+</script></body></html>
