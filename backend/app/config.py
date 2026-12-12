@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.6-flash"
     comfyui_base_url: str = "http://127.0.0.1:8188"
     comfyui_workflow_path: str = "./workflows/comfyui_sdxl_api.json"
+    comfyui_character_reference_path: str = ""
+    comfyui_character_reference_weight: float = 0.7
     media_output_dir: str = "./data/generated"
     comfyui_timeout_seconds: int = 240
     ffmpeg_binary: str = "ffmpeg"
