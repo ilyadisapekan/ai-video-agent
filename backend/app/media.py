@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import mimetypes
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -19,6 +20,8 @@ _PLACEHOLDERS = {
     "{{WIDTH}}": 1024,
     "{{HEIGHT}}": 1024,
     "{{SEED}}": 0,
+    "{{REFERENCE_IMAGE}}": None,
+    "{{REFERENCE_WEIGHT}}": 0.7,
 }
 
 
@@ -32,8 +35,16 @@ def _replace_placeholders(value: Any, replacements: dict[str, Any]) -> Any:
     return value
 
 
+def _contains_placeholder(value: Any, placeholder: str) -> bool:
+    if isinstance(value, dict):
+        return any(_contains_placeholder(item, placeholder) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_placeholder(item, placeholder) for item in value)
+    return value == placeholder
+
+
 def validate_image_bytes(content: bytes) -> tuple[int, int]:
-    """Decode and verify a generated image before it enters the render pipeline."""
+    """Decode and verify a generated or reference image."""
     if not content:
         raise ValueError("ComfyUI mengembalikan gambar kosong.")
     try:
@@ -43,7 +54,7 @@ def validate_image_bytes(content: bytes) -> tuple[int, int]:
             width, height = image.size
             image.load()
     except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as exc:
-        raise ValueError("ComfyUI mengembalikan file gambar yang rusak atau tidak valid.") from exc
+        raise ValueError("File gambar kosong, rusak, atau tidak valid.") from exc
     if width < 64 or height < 64:
         raise ValueError(f"Resolusi gambar terlalu kecil: {width}x{height}.")
     return width, height
@@ -68,6 +79,9 @@ class ComfyUIImageProvider:
         self.workflow_path = Path(settings.comfyui_workflow_path).expanduser()
         self.output_dir = Path(settings.media_output_dir).expanduser()
         self.timeout_seconds = settings.comfyui_timeout_seconds
+        reference_path = settings.comfyui_character_reference_path.strip()
+        self.character_reference_path = Path(reference_path).expanduser() if reference_path else None
+        self.character_reference_weight = settings.comfyui_character_reference_weight
 
     @staticmethod
     def dimensions_for(aspect_ratio: str) -> tuple[int, int]:
@@ -77,7 +91,13 @@ class ComfyUIImageProvider:
             return 1344, 768
         return 1024, 1024
 
-    def build_workflow(self, prompt: str, aspect_ratio: str, seed: int) -> dict[str, Any]:
+    def build_workflow(
+        self,
+        prompt: str,
+        aspect_ratio: str,
+        seed: int,
+        reference_image: str | None = None,
+    ) -> dict[str, Any]:
         if not self.workflow_path.is_file():
             raise RuntimeError(
                 f"Workflow ComfyUI tidak ditemukan: {self.workflow_path}. "
@@ -87,6 +107,11 @@ class ComfyUIImageProvider:
             workflow = json.loads(self.workflow_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise RuntimeError("File workflow ComfyUI tidak dapat dibaca sebagai JSON.") from exc
+        if _contains_placeholder(workflow, "{{REFERENCE_IMAGE}}") and not reference_image:
+            raise RuntimeError(
+                "Workflow membutuhkan {{REFERENCE_IMAGE}}, tetapi "
+                "COMFYUI_CHARACTER_REFERENCE_PATH belum diatur."
+            )
         width, height = self.dimensions_for(aspect_ratio)
         replacements = {
             "{{PROMPT}}": prompt,
@@ -94,8 +119,30 @@ class ComfyUIImageProvider:
             "{{WIDTH}}": width,
             "{{HEIGHT}}": height,
             "{{SEED}}": seed,
+            "{{REFERENCE_IMAGE}}": reference_image,
+            "{{REFERENCE_WEIGHT}}": self.character_reference_weight,
         }
         return _replace_placeholders(workflow, replacements)
+
+    async def _upload_character_reference(self, client: httpx.AsyncClient) -> str | None:
+        if self.character_reference_path is None:
+            return None
+        path = self.character_reference_path
+        if not path.is_file():
+            raise RuntimeError(f"Gambar referensi karakter tidak ditemukan: {path}")
+        content = path.read_bytes()
+        validate_image_bytes(content)
+        mime_type = mimetypes.guess_type(path.name)[0] or "image/png"
+        response = await client.post(
+            f"{self.base_url}/upload/image",
+            data={"type": "input", "overwrite": "true"},
+            files={"image": (path.name, content, mime_type)},
+        )
+        response.raise_for_status()
+        filename = response.json().get("name")
+        if not filename:
+            raise RuntimeError("ComfyUI tidak mengembalikan nama file gambar referensi.")
+        return str(filename)
 
     async def _wait_for_image(
         self, client: httpx.AsyncClient, prompt_id: str
@@ -123,11 +170,15 @@ class ComfyUIImageProvider:
         job_dir.mkdir(parents=True, exist_ok=True)
         assets: list[dict[str, Any]] = []
         async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
+            reference_image = await self._upload_character_reference(client)
             for scene in plan.get("scenes", []):
                 scene_number = int(scene["scene_number"])
                 prompt = build_scene_prompt(plan, scene)
                 workflow = self.build_workflow(
-                    prompt, aspect_ratio, seed=scene_number * 104729
+                    prompt,
+                    aspect_ratio,
+                    seed=scene_number * 104729,
+                    reference_image=reference_image,
                 )
                 queued = await client.post(
                     f"{self.base_url}/prompt", json={"prompt": workflow}
