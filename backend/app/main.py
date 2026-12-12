@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.database import JobRepository
-from app.media import ComfyUIImageProvider
+from app.media import get_image_provider
 from app.planner import GeminiPlanner
 from app.renderer import FFmpegRenderer
 from app.schemas import JobCreate, JobResponse
@@ -174,7 +174,7 @@ async def create_job_assets(job_id: UUID) -> dict:
         return job
 
     try:
-        assets = await ComfyUIImageProvider(settings).create_scene_assets(
+        assets = await get_image_provider(settings).create_scene_assets(
             job_id, job["plan"], job["aspect_ratio"]
         )
         if not assets:
