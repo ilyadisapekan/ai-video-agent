@@ -10,6 +10,7 @@ from uuid import UUID
 
 import httpx
 from PIL import Image, UnidentifiedImageError
+from huggingface_hub import InferenceClient
 
 from app.config import Settings
 
@@ -220,3 +221,69 @@ class ComfyUIImageProvider:
                     }
                 )
         return assets
+
+
+class HuggingFaceImageProvider:
+    """Generates original scene images through Hugging Face Inference Providers."""
+
+    def __init__(self, settings: Settings) -> None:
+        if not settings.hf_token.strip():
+            raise RuntimeError("HF_TOKEN belum diatur untuk provider Hugging Face.")
+        self.client = InferenceClient(
+            provider="auto",
+            api_key=settings.hf_token,
+            timeout=settings.comfyui_timeout_seconds,
+        )
+        self.model = settings.hf_image_model
+        self.output_dir = Path(settings.media_output_dir).expanduser()
+
+    async def create_scene_assets(
+        self, job_id: UUID, plan: dict[str, Any], aspect_ratio: str
+    ) -> list[dict[str, Any]]:
+        job_dir = self.output_dir / str(job_id)
+        job_dir.mkdir(parents=True, exist_ok=True)
+        width, height = ComfyUIImageProvider.dimensions_for(aspect_ratio)
+        assets: list[dict[str, Any]] = []
+        for scene in plan.get("scenes", []):
+            scene_number = int(scene["scene_number"])
+            prompt = build_scene_prompt(plan, scene)
+            try:
+                generated = await asyncio.to_thread(
+                    self.client.text_to_image,
+                    prompt=prompt,
+                    model=self.model,
+                    width=width,
+                    height=height,
+                )
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Hugging Face gagal membuat gambar adegan {scene_number}: {exc}"
+                ) from exc
+            buffer = io.BytesIO()
+            generated.save(buffer, format="PNG")
+            content = buffer.getvalue()
+            actual_width, actual_height = validate_image_bytes(content)
+            local_name = f"scene_{scene_number:03d}.png"
+            (job_dir / local_name).write_bytes(content)
+            assets.append(
+                {
+                    "scene_number": scene_number,
+                    "provider": "huggingface",
+                    "provider_asset_id": f"{self.model}:{scene_number}",
+                    "image_url": f"/media/{job_id}/{local_name}",
+                    "prompt": prompt,
+                    "width": actual_width,
+                    "height": actual_height,
+                }
+            )
+        return assets
+
+
+def get_image_provider(settings: Settings) -> ComfyUIImageProvider | HuggingFaceImageProvider:
+    """Select hosted inference when configured; otherwise retain ComfyUI support."""
+    provider = settings.image_provider.strip().lower()
+    if provider == "huggingface" or (provider == "auto" and settings.hf_token.strip()):
+        return HuggingFaceImageProvider(settings)
+    if provider not in {"auto", "comfyui"}:
+        raise RuntimeError(f"IMAGE_PROVIDER tidak dikenal: {provider}")
+    return ComfyUIImageProvider(settings)
