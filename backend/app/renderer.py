@@ -181,7 +181,7 @@ class FFmpegRenderer:
         raw_durations = [
             max(1, int(scene.get("duration_seconds", 1))) for scene in ordered_scenes
         ]
-        source_durations, subtitle_durations, overlap = self.scene_timing(
+        source_durations, subtitle_durations, _overlap = self.scene_timing(
             raw_durations, target
         )
 
