@@ -12,7 +12,7 @@ An automated production system for short-form social videos, long-form YouTube v
 - Edge TTS creates Indonesian neural narration from each storyboard scene.
 - Render metadata and downloadable media URLs are persisted with the video job.
 - One-click short-form pipeline: storyboard → AI scene images → narration/subtitles → MP4.
-- Background task execution with persisted stage and progress status; short-form only, vertical 9:16 by default.
+- Durable SQLite-backed job queue with a separate worker process, persisted stages, and restart recovery; short-form only, vertical 9:16 by default.
 - API tests and continuous integration.
 
 This phase creates a rendered MP4 from completed storyboard images. A reachable ComfyUI instance with a compatible checkpoint is still required for image generation. FFmpeg with libass subtitle support must be installed on the backend host. TTS uses the Edge neural voice service and therefore needs internet access; voice availability and service limits are outside this project's control.
@@ -24,7 +24,7 @@ This phase creates a rendered MP4 from completed storyboard images. A reachable 
 3. Poll `GET /api/v1/jobs/{job_id}` for `status` and `progress` until `completed` or `pipeline_failed`.
 4. On success, use `render.video_url` and `render.subtitle_url` from the job response.
 
-The automatic pipeline currently accepts short-form jobs up to 180 seconds. The earlier individual `/plan`, `/assets`, and `/render` endpoints remain available.
+The automatic pipeline currently accepts short-form jobs up to 180 seconds. The earlier individual `/plan`, `/assets`, and `/render` endpoints remain available. Run the API and the worker as separate processes against the same SQLite database and media directory: from `backend`, start `uvicorn app.main:app --host 0.0.0.0 --port 8000`, then in another process run `python -m app.worker`. Use one worker instance for this SQLite MVP.
 
 Rendering normalizes storyboard scene durations to the requested job duration. It applies a subtle Ken Burns zoom, fades each scene in and out, and burns narration captions into the video. TTS voice is configurable with `TTS_VOICE` (default `id-ID-GadisNeural`). If no scene has narration text, the renderer creates a silent video with captions from any available on-screen text.
 
@@ -53,6 +53,14 @@ pip install -e ".[dev]"
 cp ../.env.example ../.env
 uvicorn app.main:app --reload
 ```
+
+In a second terminal, from the same `backend` directory, start the durable queue worker:
+
+```bash
+python -m app.worker
+```
+
+The API and worker must share the same `DATABASE_PATH` and `MEDIA_OUTPUT_DIR`. The worker re-queues interrupted jobs at startup. This is an at-least-once MVP: a crash during an external image/TTS/render request can cause that stage to be repeated. Run one worker process only; multi-worker leases and distributed storage are not implemented.
 
 API documentation: http://127.0.0.1:8000/docs
 
