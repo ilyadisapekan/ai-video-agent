@@ -26,16 +26,16 @@ def test_subtitle_text_escapes_srt_arrow() -> None:
     assert "A —> B" in result
 
 
-def test_scene_timing_preserves_target_duration_with_crossfades() -> None:
+def test_scene_timing_preserves_target_duration_without_overlap() -> None:
     source, display, overlap = FFmpegRenderer.scene_timing([5, 5, 5], 30)
 
-    assert overlap == FFmpegRenderer.TRANSITION_SECONDS
-    assert round(sum(source) - overlap * 2, 6) == 30
+    assert overlap == 0.0
+    assert round(sum(source), 6) == 30
     assert round(sum(display), 6) == 30
-    assert all(value > overlap for value in source)
+    assert source == display
 
 
-def test_scene_timing_handles_single_scene_without_transition() -> None:
+def test_scene_timing_handles_single_scene() -> None:
     source, display, overlap = FFmpegRenderer.scene_timing([12], 45)
 
     assert source == [45.0]
@@ -43,11 +43,11 @@ def test_scene_timing_handles_single_scene_without_transition() -> None:
     assert overlap == 0.0
 
 
-def test_short_scene_duration_uses_safe_transition_overlap() -> None:
+def test_short_scene_durations_preserve_target_duration() -> None:
     source, display, overlap = FFmpegRenderer.scene_timing([1, 1, 1, 1, 1], 5)
 
-    assert overlap < min(source)
-    assert round(sum(source) - overlap * 4, 6) == 5
+    assert overlap == 0.0
+    assert round(sum(source), 6) == 5
     assert round(sum(display), 6) == 5
 
 
@@ -56,11 +56,11 @@ def test_camera_motion_cycles_through_distinct_patterns() -> None:
 
     assert len(set(patterns)) == 4
     assert FFmpegRenderer.camera_motion(4, 100) == patterns[0]
-    assert 'd-1' not in ' '.join(patterns[0])
+    assert "d-1" not in " ".join(patterns[0])
 
 
 def test_camera_motion_scales_to_requested_frame_count() -> None:
     short = FFmpegRenderer.camera_motion(0, 25)[0]
     long = FFmpegRenderer.camera_motion(0, 100)[0]
-    assert 'on/24' in short
-    assert 'on/99' in long
+    assert "on/24" in short
+    assert "on/99" in long
