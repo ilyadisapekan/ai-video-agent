@@ -119,6 +119,46 @@ class JobRepository:
             )
         return cursor.rowcount == 1
 
+
+    def recover_interrupted_pipeline_jobs(self) -> int:
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                """
+                UPDATE video_jobs
+                SET status = ?, progress = 1, error = NULL, updated_at = ?
+                WHERE status IN ('planning', 'generating_assets', 'rendering', 'pipeline_running')
+                """,
+                ("pipeline_queued", now),
+            )
+        return cursor.rowcount
+
+    def claim_next_pipeline_job(self) -> UUID | None:
+        now = datetime.now(UTC).isoformat()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                """
+                SELECT id FROM video_jobs
+                WHERE status = 'pipeline_queued'
+                ORDER BY created_at ASC
+                LIMIT 1
+                """
+            ).fetchone()
+            if row is None:
+                return None
+            cursor = connection.execute(
+                """
+                UPDATE video_jobs
+                SET status = ?, updated_at = ?
+                WHERE id = ? AND status = 'pipeline_queued'
+                """,
+                ("pipeline_running", now, row["id"]),
+            )
+            if cursor.rowcount != 1:
+                return None
+            return UUID(row["id"])
+
     def set_pipeline_stage(self, job_id: UUID, stage: str, progress: int) -> None:
         now = datetime.now(UTC).isoformat()
         with self._connect() as connection:
