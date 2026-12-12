@@ -127,7 +127,10 @@ class JobRepository:
                 """
                 UPDATE video_jobs
                 SET status = ?, progress = 1, error = NULL, updated_at = ?
-                WHERE status IN ('planning', 'generating_assets', 'rendering', 'pipeline_running')
+                WHERE status IN (
+                    'planning', 'planned', 'generating_assets', 'assets_ready',
+                    'rendering', 'pipeline_running'
+                )
                 """,
                 ("pipeline_queued", now),
             )
