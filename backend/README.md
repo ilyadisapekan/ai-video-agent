@@ -25,7 +25,13 @@ Open `/docs` for API documentation and `/api/v1/health` for the health check.
 
 The automatic route currently supports short-form videos up to 180 seconds. Existing individual planning, asset, and render routes remain available. The API writes work to a durable SQLite queue. Start one worker process separately with `python -m app.worker` from this `backend` directory. The API and worker must share the same `DATABASE_PATH` and `MEDIA_OUTPUT_DIR`.
 
-ComfyUI generates the original still images. Each downloaded asset is decoded and validated before being saved; empty, corrupt, or tiny image files fail the job instead of silently reaching FFmpeg. FFmpeg applies pan/zoom motion, fades, and burned-in SRT subtitles. Edge TTS creates voiceover from each scene's narration text. Configure `FFMPEG_BINARY` and `TTS_VOICE` in the environment.
+ComfyUI generates original still images. Downloaded images are decoded and validated before saving. FFmpeg applies pan/zoom motion, fades, and burned-in subtitles. Edge TTS creates voiceover from scene narration. Configure `FFMPEG_BINARY` and `TTS_VOICE` in the environment.
+
+### Optional character reference
+
+Set `COMFYUI_CHARACTER_REFERENCE_PATH` to a local image file accessible to the backend. The provider validates it and uploads it to ComfyUI's `/upload/image` endpoint once per job. Set `COMFYUI_CHARACTER_REFERENCE_WEIGHT` between 0 and 1 to control the strength value injected into a custom workflow.
+
+For the reference to affect generated images, the selected ComfyUI API workflow must contain an IP-Adapter (or compatible image-conditioning) graph and use the placeholders `{{REFERENCE_IMAGE}}` and `{{REFERENCE_WEIGHT}}` in the appropriate node inputs. The standard SDXL workflow does not use these placeholders and therefore remains text-only. Install the matching custom nodes and model files in ComfyUI yourself; availability and compatibility are runtime-specific. Do not expect a reference image to change generation unless the workflow actually connects it to the sampler's model conditioning.
 
 The default ComfyUI workflow expects `sd_xl_base_1.0.safetensors`. Configure `COMFYUI_BASE_URL` and `COMFYUI_WORKFLOW_PATH` as needed. Generated media is saved below `MEDIA_OUTPUT_DIR` and served through `/media`.
 
