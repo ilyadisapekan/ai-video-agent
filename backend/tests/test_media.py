@@ -1,7 +1,7 @@
 import json
 
 from app.config import Settings
-from app.media import ComfyUIImageProvider
+from app.media import ComfyUIImageProvider, build_scene_prompt
 
 
 def test_dimensions_follow_video_aspect_ratio(tmp_path) -> None:
@@ -43,6 +43,22 @@ def test_workflow_replaces_prompt_and_dimensions(tmp_path) -> None:
     assert workflow["2"]["inputs"]["height"] == 1344
     assert workflow["2"]["inputs"]["seed"] == 42
     assert "watermark" in workflow["2"]["inputs"]["negative"]
+
+
+def test_shared_visual_bible_is_applied_to_every_scene() -> None:
+    plan = {
+        "visual_bible": "Same young woman, short black hair, red scarf.",
+        "visual_style": "stylized 3D animation",
+        "tone": "hopeful",
+    }
+    first = build_scene_prompt(plan, {"visual_prompt": "She walks through a forest."})
+    second = build_scene_prompt(plan, {"visual_prompt": "She looks at the sunrise."})
+
+    assert "short black hair, red scarf" in first
+    assert "short black hair, red scarf" in second
+    assert "stylized 3D animation" in first
+    assert "She walks through a forest." in first
+    assert "She looks at the sunrise." in second
 
 
 def test_missing_workflow_has_actionable_error(tmp_path) -> None:
