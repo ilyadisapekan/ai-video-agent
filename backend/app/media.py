@@ -282,8 +282,15 @@ class HuggingFaceImageProvider:
 def get_image_provider(settings: Settings) -> ComfyUIImageProvider | HuggingFaceImageProvider:
     """Select hosted inference when configured; otherwise retain ComfyUI support."""
     provider = settings.image_provider.strip().lower()
-    if provider == "huggingface" or (provider == "auto" and settings.hf_token.strip()):
+    if provider == "huggingface":
         return HuggingFaceImageProvider(settings)
-    if provider not in {"auto", "comfyui"}:
-        raise RuntimeError(f"IMAGE_PROVIDER tidak dikenal: {provider}")
-    return ComfyUIImageProvider(settings)
+    if provider == "auto":
+        if settings.hf_token.strip():
+            return HuggingFaceImageProvider(settings)
+        raise RuntimeError(
+            "IMAGE_PROVIDER=auto tetapi HF_TOKEN kosong. Tambahkan HF_TOKEN "
+            "atau pilih IMAGE_PROVIDER=comfyui dengan server ComfyUI yang aktif."
+        )
+    if provider == "comfyui":
+        return ComfyUIImageProvider(settings)
+    raise RuntimeError(f"IMAGE_PROVIDER tidak dikenal: {provider}")
