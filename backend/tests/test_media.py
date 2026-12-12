@@ -152,9 +152,15 @@ def test_auto_provider_uses_huggingface_when_token_is_configured() -> None:
     assert isinstance(provider, HuggingFaceImageProvider)
 
 
-def test_auto_provider_keeps_comfyui_when_no_hosted_token(tmp_path) -> None:
+def test_auto_provider_fails_clearly_when_no_hosted_token() -> None:
+    settings = Settings(hf_token="")
+    with pytest.raises(RuntimeError, match="HF_TOKEN kosong"):
+        get_image_provider(settings)
+
+
+def test_comfyui_provider_must_be_selected_explicitly(tmp_path) -> None:
     settings = Settings(
-        hf_token="",
+        image_provider="comfyui",
         comfyui_workflow_path=str(tmp_path / "workflow.json"),
     )
     provider = get_image_provider(settings)
