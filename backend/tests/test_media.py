@@ -53,6 +53,50 @@ def test_workflow_replaces_prompt_and_dimensions(tmp_path) -> None:
     assert "watermark" in workflow["2"]["inputs"]["negative"]
 
 
+def test_character_reference_placeholders_are_injected(tmp_path) -> None:
+    workflow_path = tmp_path / "ipadapter.json"
+    workflow_path.write_text(
+        json.dumps(
+            {
+                "reference": {
+                    "inputs": {
+                        "image": "{{REFERENCE_IMAGE}}",
+                        "weight": "{{REFERENCE_WEIGHT}}",
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    provider = ComfyUIImageProvider(
+        Settings(
+            comfyui_workflow_path=str(workflow_path),
+            comfyui_character_reference_weight=0.82,
+        )
+    )
+
+    workflow = provider.build_workflow(
+        "A character in a forest", "9:16", 7, reference_image="character_ref.png"
+    )
+
+    assert workflow["reference"]["inputs"]["image"] == "character_ref.png"
+    assert workflow["reference"]["inputs"]["weight"] == 0.82
+
+
+def test_reference_workflow_requires_reference_path_value(tmp_path) -> None:
+    workflow_path = tmp_path / "ipadapter.json"
+    workflow_path.write_text(
+        json.dumps({"load": {"inputs": {"image": "{{REFERENCE_IMAGE}}"}}}),
+        encoding="utf-8",
+    )
+    provider = ComfyUIImageProvider(
+        Settings(comfyui_workflow_path=str(workflow_path))
+    )
+
+    with pytest.raises(RuntimeError, match="COMFYUI_CHARACTER_REFERENCE_PATH"):
+        provider.build_workflow("prompt", "9:16", 1)
+
+
 def test_shared_visual_bible_is_applied_to_every_scene() -> None:
     plan = {
         "visual_bible": "Same young woman, short black hair, red scarf.",
@@ -95,9 +139,5 @@ def test_missing_workflow_has_actionable_error(tmp_path) -> None:
         Settings(comfyui_workflow_path=str(tmp_path / "missing.json"))
     )
 
-    try:
+    with pytest.raises(RuntimeError, match="Workflow ComfyUI"):
         provider.build_workflow("test", "16:9", 1)
-    except RuntimeError as exc:
-        assert "Workflow ComfyUI" in str(exc)
-    else:
-        raise AssertionError("Expected missing workflow to fail clearly")
