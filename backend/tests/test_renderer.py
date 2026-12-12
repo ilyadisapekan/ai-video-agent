@@ -52,7 +52,15 @@ def test_short_scene_duration_uses_safe_transition_overlap() -> None:
 
 
 def test_camera_motion_cycles_through_distinct_patterns() -> None:
-    patterns = [FFmpegRenderer.camera_motion(index) for index in range(4)]
+    patterns = [FFmpegRenderer.camera_motion(index, 100) for index in range(4)]
 
     assert len(set(patterns)) == 4
-    assert FFmpegRenderer.camera_motion(4) == patterns[0]
+    assert FFmpegRenderer.camera_motion(4, 100) == patterns[0]
+    assert 'd-1' not in ' '.join(patterns[0])
+
+
+def test_camera_motion_scales_to_requested_frame_count() -> None:
+    short = FFmpegRenderer.camera_motion(0, 25)[0]
+    long = FFmpegRenderer.camera_motion(0, 100)[0]
+    assert 'on/24' in short
+    assert 'on/99' in long
