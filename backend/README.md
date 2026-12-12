@@ -25,7 +25,7 @@ Open `/docs` for API documentation and `/api/v1/health` for the health check.
 
 The automatic route currently supports short-form videos up to 180 seconds. Existing individual planning, asset, and render routes remain available. The API writes work to a durable SQLite queue. Start one worker process separately with `python -m app.worker` from this `backend` directory. The API and worker must share the same `DATABASE_PATH` and `MEDIA_OUTPUT_DIR`.
 
-ComfyUI generates original still images. Downloaded images are decoded and validated before saving. FFmpeg applies varied Ken Burns-style camera moves, frame-safe crossfade transitions, and burned-in subtitles. Transition overlap is included in the timing calculation so the final video remains at the requested duration. Edge TTS creates voiceover from scene narration. Configure `FFMPEG_BINARY` and `TTS_VOICE` in the environment.
+ComfyUI generates original still images. Downloaded images are decoded and validated before saving. FFmpeg applies varied Ken Burns-style camera moves, brief fades through black between scenes, and burned-in subtitles. Scene durations are normalized so the final video remains at the requested duration. Crossfade is deferred until it can be validated against the target FFmpeg runtime. Edge TTS creates voiceover from scene narration. Configure `FFMPEG_BINARY` and `TTS_VOICE` in the environment.
 
 ### Optional character reference
 
