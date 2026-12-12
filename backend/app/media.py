@@ -30,6 +30,17 @@ def _replace_placeholders(value: Any, replacements: dict[str, Any]) -> Any:
     return value
 
 
+def build_scene_prompt(plan: dict[str, Any], scene: dict[str, Any]) -> str:
+    """Apply the same visual bible and style direction to every scene prompt."""
+    shared = [
+        str(plan.get("visual_bible", "")).strip(),
+        f"Consistent visual style: {plan.get('visual_style', '')}.",
+        f"Overall tone: {plan.get('tone', '')}.",
+    ]
+    scene_prompt = str(scene.get("visual_prompt", "")).strip()
+    return "\n".join(part for part in [*shared, scene_prompt] if part and part != "Overall tone: .")
+
+
 class ComfyUIImageProvider:
     """Generates original scene images through a user-hosted ComfyUI API instance."""
 
@@ -95,7 +106,7 @@ class ComfyUIImageProvider:
         async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
             for scene in plan.get("scenes", []):
                 scene_number = int(scene["scene_number"])
-                prompt = str(scene["visual_prompt"])
+                prompt = build_scene_prompt(plan, scene)
                 workflow = self.build_workflow(
                     prompt, aspect_ratio, seed=scene_number * 104729
                 )
